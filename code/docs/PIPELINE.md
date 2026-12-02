@@ -24,7 +24,7 @@
 | 워치리스트 | `alerting.build_watchlist_for_month(alerts, segment_meta, top_n)` | `alerts` | `watchlist` |
 | 설명 | `alerting.build_drivers(watchlist, panel_fe, registry, model_targets, month)` → `alerting.attach_drivers(watchlist, drivers)` | 워치리스트 행, m-1 행 | `drivers`, `watchlist.driver_summary` |
 | 추천 | `actions.next_month_preds` → `recommend_rule_actions`, `recommend_enhanced`, `enrich_with_similarity` | `forecasts`, `alerts` | `actions` 등 |
-| FX | `fx.build_fx(panel_fe, external_dir)` | 일별 환율 파일, 없으면 패널 `usd_krw_*` | `FxResult(regime, scores, summary)` |
+| FX | `fx.build_fx(panel_fe, external_dir, as_of=month)` | 일별 환율 파일, 없으면 패널 `usd_krw_*`(기준월까지) | `FxResult(regime, scores, summary)` |
 | 8 출력 | `render.render_outputs(RenderInputs, out_dir, manifest)` | 위 결과(메모리) | 대시보드 00~03·05, PDF |
 
 예측 한 번은 `forecasting.predict_model(entry, df)`(학습 대상 척도), 월별 원 단위 예측은 `alerting.predict_for_month(panel_fe, registry, kpi, month, horizon)`입니다. 예측 평가와 롤링 원점 백테스트는 아래 '평가와 백테스트'의 `imradar.eval`을 씁니다.
@@ -68,7 +68,7 @@
 
 **`actions`** (`actions_top.csv`) — `month`, `segment_id`, `action_type`, `title`, `rationale`, `score`, 세그먼트 키 4열. `actions_enhanced.csv`는 `segment_id`, `month`, `action_type`, `title`, `rationale`, `cause_summary`, `score`, `urgency`, `category`.
 
-**`FxResult`** — `regime: FXRegimeResult`(`source`가 `"external"` 또는 `"panel"`), `scores`(`fx_segment_scores.csv`: `segment_id`, `month`, `FX총액`, `opportunity_score`, `risk_score`, ..., `priority_grade`, `combined_priority`), `summary`(경영 요약 환율 카드: `fx_level`, `trend`, `volatility`, `mom_pct`).
+**`FxResult`** — `regime: FXRegimeResult`(`source`가 `"external"` 또는 `"panel"`, `as_of` = 레짐 표의 마지막 달), `scores`(`fx_segment_scores.csv`: `segment_id`, `month`, `FX총액`, `opportunity_score`, `risk_score`, ..., `risk_factors`·`recommended_actions`(`fx_regime.FX_LIST_SEP` = `"; "`로 이음, `split_fx_list`로 나눔), `priority_grade`, `combined_priority`), `summary`(환율 카드: `fx_level`, `trend`, `volatility`, `mom_pct`, `month`(기준월 'YYYY-MM')). 환율은 기준월(`run_mvp`는 패널 마지막 달)까지로 잘라 레짐·점수·05·00 카드가 같은 달을 씁니다. 외부 일별 파일이 패널보다 길어도 마지막 달 상태를 쓰지 않습니다. 변동성 레짐(LowVol/MedVol/HighVol)의 분위수 경계는 자른 시점까지의 가용 이력 전체로 정하므로, 이력 시작월(외부 파일 대 패널 36개월)에 따라 경계 근처 달의 라벨이 달라질 수 있습니다.
 
 ## 평가와 백테스트 (`imradar.eval`)
 

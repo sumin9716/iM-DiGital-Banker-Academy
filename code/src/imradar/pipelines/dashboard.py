@@ -7,6 +7,8 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
+from imradar.models.fx_regime import split_fx_list
+
 _SEVERITY_LEVELS = {"CRITICAL": "긴급", "HIGH": "주의"}
 _SEVERITY_ICONS = {"긴급": "🚨", "주의": "⚠️", "참고": "💡"}
 
@@ -267,6 +269,17 @@ def save_growth_dashboard(
     return html_path
 
 
+def fx_action_urgency(action_text: str) -> str:
+    """FX 추천 액션 앞 아이콘으로 긴급도 배지 클래스를 정한다."""
+    if any(m in action_text for m in ("🔴", "🚨", "⚡")):
+        return 'urgency-critical'
+    if any(m in action_text for m in ("⚠️", "🛡️", "💰", "📈", "📉")):
+        return 'urgency-high'
+    if any(m in action_text for m in ("💡", "🔔", "🔄", "💱", "📊")):
+        return 'urgency-medium'
+    return 'urgency-low'
+
+
 def save_fx_radar_dashboard(
     fx_scores: pd.DataFrame,
     fx_regime_result,
@@ -439,9 +452,9 @@ def save_fx_radar_dashboard(
             fx_eok = fx_amt / 100
             fx_display = f"{fx_eok:,.1f}억" if fx_eok >= 1 else f"{fx_amt:,.0f}백만"
 
-            # 추천 액션 첫 번째 항목만 추출 (| 구분)
+            # 추천 액션 첫 번째 항목만 추출(FX_LIST_SEP 구분)
             actions_raw = row.get('recommended_actions', '')
-            first_action = actions_raw.split('|')[0].strip() if actions_raw else '-'
+            first_action = (split_fx_list(actions_raw) or ['-'])[0]
             # 80자로 늘림
             action_display = first_action[:80] + ('...' if len(first_action) > 80 else '')
 
@@ -490,7 +503,7 @@ def save_fx_radar_dashboard(
 
             # 리스크 요인 첫 번째 항목 추출
             risk_factors_raw = row.get('risk_factors', '')
-            first_factor = risk_factors_raw.split('|')[0].strip() if risk_factors_raw else '-'
+            first_factor = (split_fx_list(risk_factors_raw) or ['-'])[0]
             factor_display = first_factor[:80] + ('...' if len(first_factor) > 80 else '')
 
             html_parts.append(f"""
@@ -520,19 +533,7 @@ def save_fx_radar_dashboard(
             risk = row.get('risk_score', 0)
             grade = row.get('priority_grade', 'C')
 
-            # 액션 문자열 파싱 (| 구분)
-            action_items = [a.strip() for a in actions.split('|') if a.strip()]
-
-            # 긴급도 아이콘에서 urgency 레벨 추출
-            def get_urgency_class(action_text):
-                if '🚨' in action_text or '⚡' in action_text:
-                    return 'urgency-critical'
-                elif '⚠️' in action_text or '📈' in action_text or '📉' in action_text:
-                    return 'urgency-high'
-                elif '💡' in action_text or '🔔' in action_text:
-                    return 'urgency-medium'
-                else:
-                    return 'urgency-low'
+            action_items = split_fx_list(actions)
 
             html_parts.append(f"""
             <div class='action-card'>
@@ -545,7 +546,7 @@ def save_fx_radar_dashboard(
 
             # 각 액션 아이템 개별 표시
             for action in action_items[:3]:  # 최대 3개
-                urg_class = get_urgency_class(action)
+                urg_class = fx_action_urgency(action)
                 urg_label = {'urgency-critical': '긴급', 'urgency-high': '높음',
                              'urgency-medium': '중간', 'urgency-low': '낮음'}.get(urg_class, '')
                 html_parts.append(f"""

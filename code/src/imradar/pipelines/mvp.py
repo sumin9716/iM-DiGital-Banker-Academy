@@ -249,10 +249,10 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
             print(f"Saved enriched actions: {manifest.write_csv(enriched, 'actions_with_similarity.csv')}")
             print(f"Saved similarity report: {manifest.write_csv(similarity, 'segment_similarity_report.csv')}")
 
-    # FX 레짐(외부 일별 환율 파일, 없으면 패널 월별 환율)과 FX 세그먼트 점수
+    # FX 레짐(외부 일별 환율 파일, 없으면 패널 월별 환율. 패널 마지막 달까지로 자름)과 FX 세그먼트 점수
     fx = None
     with manifest.soft("fx"):
-        fx = build_fx(panel_fe, external_dir)
+        fx = build_fx(panel_fe, external_dir, as_of=last_month)
         if fx is not None:
             print(f"FX regime source: {fx.regime.source}")
             print(f"Saved FX scores: {manifest.write_csv(fx.scores, 'fx_segment_scores.csv')}")

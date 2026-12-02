@@ -71,3 +71,15 @@ def test_net_flow_change_uses_sign_and_size_without_percent():
     assert "순유입 급락" in factors and not any("%" in f for f in factors if "순유입" in f)
     _, comps, factors = compute_fx_risk_score(_row(순유입=-50.0, **{"slog1p_순유입__mom": -0.1}), REGIME, VOL)
     assert comps["stress_signal"] == 25 and "순유입 급락" not in factors
+
+
+def test_recommended_actions_round_trip_and_urgency():
+    from imradar.models.fx_regime import FX_LIST_SEP, generate_fx_recommended_actions, split_fx_list
+    from imradar.pipelines.dashboard import fx_action_urgency
+
+    actions = generate_fx_recommended_actions(90, 85, "Uptrend_HighVol", "HighVol", _row(), ["한도소진율 위험 (90%)"])
+    joined = FX_LIST_SEP.join(actions)
+    assert split_fx_list(joined) == actions and len(actions) == 3
+    assert fx_action_urgency(actions[0]) == "urgency-critical"  # '🔴 긴급: 담당 RM 즉시 컨택'
+    assert fx_action_urgency("📋 정기 FX 거래 현황 리뷰") == "urgency-low"
+    assert all("�" not in a for a in generate_fx_recommended_actions(80, 10, "Downtrend_LowVol", "LowVol", _row(), []))

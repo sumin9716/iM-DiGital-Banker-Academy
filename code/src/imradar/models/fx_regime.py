@@ -17,6 +17,7 @@ class FXRegimeResult:
     regime_stats: Optional[Dict[str, Dict]] = None  # 레짐별 통계
     transition_matrix: Optional[pd.DataFrame] = None  # 레짐 전이 확률
     source: Optional[str] = None  # 환율 출처: "external"(일별 파일) 또는 "panel"(패널 월별 열)
+    as_of: Optional[pd.Timestamp] = None  # 레짐 표의 마지막 달(기준월)
 
 
 def compute_technical_indicators(
@@ -364,6 +365,16 @@ def forecast_regime_probability(
 
 
 # FX Opportunity & Risk Score
+
+# 위험 요인·추천 액션 목록을 한 칸에 이을 때의 구분자(fx_segment_scores.csv, 05 대시보드)
+FX_LIST_SEP = "; "
+
+
+def split_fx_list(value) -> List[str]:
+    """FX_LIST_SEP로 이은 문자열을 항목 목록으로."""
+    if not isinstance(value, str):
+        return []
+    return [x.strip() for x in value.split(FX_LIST_SEP.strip()) if x.strip()]
 
 # 순유입 급락: slog1p_순유입 전월 대비 차분이 이 값 이하(규모가 클 때 순유출이 약 20% 이상 커짐)
 NET_FLOW_SLOG_DROP = -0.2
@@ -719,8 +730,8 @@ def compute_fx_segment_scores(
             "stress_score": round(risk_components.get("stress_signal", 0), 1),
             "regime_risk_score": round(risk_components.get("regime_risk", 0), 1),
             "current_regime": current_regime,
-            "risk_factors": "; ".join(risk_factors[:3]) if risk_factors else "",
-            "recommended_actions": "; ".join(actions[:3]) if actions else "",
+            "risk_factors": FX_LIST_SEP.join(risk_factors[:3]) if risk_factors else "",
+            "recommended_actions": FX_LIST_SEP.join(actions[:3]) if actions else "",
             "priority_grade": get_fx_priority_grade(opp_score, risk_score),
         })
 
@@ -800,9 +811,9 @@ def generate_fx_recommended_actions(
         actions.append("📈 수출대금 조기 환전/정산 적기 타이밍 안내")
 
         if opp_score > 70:
-            actions.append("� FX 거래 확대 고객 인센티브 프로그램 제안")
+            actions.append("🎁 FX 거래 확대 고객 인센티브 프로그램 제안")
         elif fx_total > 0:
-            actions.append("� 무역금융 상품(포페이팅/팩토링) 안내")
+            actions.append("🚢 무역금융 상품(포페이팅/팩토링) 안내")
 
     # 5. 디지털 채널 유도
     if fx_total > 0 and digital_share < 0.4:
@@ -948,16 +959,22 @@ def fx_monthly_from_panel(panel: pd.DataFrame, month_col: str = "month") -> Opti
 def compute_fx_regime_from_external(
     panel: pd.DataFrame,
     external_dir: Optional[str] = None,
+    as_of: Optional[pd.Timestamp] = None,
 ) -> Optional[FXRegimeResult]:
     """
     FX 레짐 분석. external_dir의 일별 환율 파일을 먼저 쓰고, 없으면 패널의 월별 환율 열을 쓴다.
 
+    환율은 기준월 as_of(기본: 패널 마지막 달)까지로 자른다. 그래서 레짐 표의 마지막 달이 리포트 기준월과 같고,
+    점수(regime_labels.iloc[-1])·05 대시보드·경영 요약 카드가 모두 그 달을 쓴다. 변동성 레짐 분위수도
+    자른 시점까지의 가용 이력으로 정해진다.
+
     Args:
         panel: 패널 데이터 (외부 파일이 없을 때 usd_krw_* 열을 읽음)
         external_dir: 외부 데이터 디렉토리 경로 (없어도 됨)
+        as_of: 기준월. 없으면 panel["month"].max()
 
     Returns:
-        FXRegimeResult(source에 출처 기록) or None
+        FXRegimeResult(source에 출처, as_of에 마지막 달 기록) or None
     """
     fx_df = load_fx_data_from_external(external_dir) if external_dir else None
     source = "external"
@@ -968,6 +985,13 @@ def compute_fx_regime_from_external(
     if fx_df is None or fx_df.empty:
         return None
 
+    if as_of is None and "month" in panel.columns and len(panel):
+        as_of = pd.to_datetime(panel["month"]).max()
+    if as_of is not None:
+        fx_df = fx_df[pd.to_datetime(fx_df["month"]) <= pd.Timestamp(as_of)]
+        if fx_df.empty:
+            return None
+
     result = compute_fx_regime(
         fx_df,
         month_col="month",
@@ -977,4 +1001,5 @@ def compute_fx_regime_from_external(
         include_stats=True,
     )
     result.source = source
+    result.as_of = pd.Timestamp(result.fx_monthly["month"].max())
     return result
