@@ -46,6 +46,12 @@ def test_evaluate_models_runs_when_versions_match(panel_and_model, tmp_path):
     df = pd.read_csv(out_csv)
     assert df["kpi"].tolist() == ["예금총잔액"]
     assert df["feature_version"].tolist() == ["v1"]
+    # 식별 열 다음에 대표 지표(로그 R² 모델/지속성, 원화 WAPE 모델/지속성/계절 나이브, 합계비, 양수→양수 상대오차)
+    cols = df.columns.tolist()
+    assert cols[:8] == ["model_type", "kpi", "target_col", "horizon", "model_file", "feature_version", "n", "r2"]
+    assert cols.index("wape") < cols.index("sum_ratio") < cols.index("pos_win_rate") < cols.index("mae")
+    assert {"r2_naive", "wape_naive", "wape_snaive", "skill", "obs_wape", "smape_pct"} <= set(cols)
+    assert not {"mape", "smape", "wmape"} & set(cols)
 
 
 @pytest.mark.parametrize("panel_version", ["v2", None])

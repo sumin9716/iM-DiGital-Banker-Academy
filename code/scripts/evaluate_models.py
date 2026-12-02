@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, str(SRC_ROOT))
 
 from imradar.data.panel_store import panel_feature_version
+from imradar.eval.metrics import REPRESENTATIVE_COLS
 from imradar.features.kpi import TARGET_COLS
 from imradar.features.version import (
     FeatureVersionMismatch,
@@ -26,6 +27,13 @@ from imradar.utils import to_month_start
 
 
 TARGET_TO_KPI = {v: k for k, v in TARGET_COLS.items()}
+ID_COLS = ["model_type", "kpi", "target_col", "horizon", "model_file", "feature_version"]
+
+
+def _order_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """식별 열, 대표 지표, 나머지 지표 순."""
+    head = [c for c in ID_COLS + list(REPRESENTATIVE_COLS) if c in df.columns]
+    return df[head + [c for c in df.columns if c not in head]]
 
 
 def _parse_horizon(name: str) -> int:
@@ -105,7 +113,7 @@ def main(argv=None) -> None:
         })
         rows.append(metrics)
 
-    out_df = pd.DataFrame(rows)
+    out_df = _order_columns(pd.DataFrame(rows))
     out_df.to_csv(args.out_csv, index=False, encoding="utf-8-sig")
     print(f"Saved evaluation: {args.out_csv}")
 
