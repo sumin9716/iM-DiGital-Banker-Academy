@@ -50,6 +50,7 @@ def test_oracle_hits_every_directional_action_and_random_matches_base_rate():
     for t in ("DEPOSIT_DEFENSE", "DEPOSIT_GROWTH"):
         r = bt.loc[("oracle", t)]
         assert r["n"] == 40 and r["precision"] == 1.0 and r["base_rate"] == 0.5 and r["lift"] == 2.0
+        assert r["cond_base_rate"] == 0.5  # 예금 규칙은 모든 세그먼트가 전제를 만족
     # 지속성은 변화율 트리거를 내지 않는다
     assert not {"DEPOSIT_DEFENSE", "DEPOSIT_GROWTH"} & set(bt.loc["persistence"].index)
     topk = res.pooled_topk().set_index(["model", "k"])
@@ -59,9 +60,25 @@ def test_oracle_hits_every_directional_action_and_random_matches_base_rate():
     # 오라클 예측이 앞 달에도 있으면 경보 경로를 계산한다
     paths = res.pooled_paths().set_index(["model", "path"])
     assert paths.loc[("oracle", "예측 하락"), "precision"] == 1.0
+    assert paths.loc[("oracle", "예측 하락"), "cond_base_rate"] == 0.5
     assert ("oracle", "경보 하락") in paths.index
     s = summary_dict(res, {"note": "x"})
     assert s["notes"] == {"note": "x"} and s["by_type"] and s["retention_topk"]
+
+
+def test_conditional_base_rate_removes_precondition_effect():
+    # 카드가 0인 세그먼트는 카드 감소 적중이 불가능하므로, 전체 기저율은 낮고 발동 전제(카드 > 0) 기저율은 높다
+    panel = _panel()
+    even = panel["segment_id"].str[1:].astype(int) % 2 == 0
+    panel["카드총사용"] = np.where(even, 100.0 * 0.5 ** panel.groupby("segment_id").cumcount(), 0.0)
+    months = MONTHS[1:3]
+    nxt = panel.assign(month=panel["month"] - pd.DateOffset(months=1))
+    nxt = nxt[nxt["month"].isin(months)]
+    oracle = pd.DataFrame({"model": "oracle", "segment_id": nxt["segment_id"], "month": nxt["month"],
+                           "kpi": "카드총사용", "y_pred": nxt["카드총사용"]})
+    r = run_reco_backtest(panel, oracle, months, n_random=1).pooled_by_type().set_index("action_type").loc["CARD_DROP"]
+    assert r["precision"] == 1.0 and r["base_rate"] == 0.5 and r["lift"] == 2.0
+    assert r["cond_n"] == 40 and r["cond_base_rate"] == 1.0 and r["cond_lift"] == 1.0
 
 
 def test_outcomes_hit_rule_and_active_rows():

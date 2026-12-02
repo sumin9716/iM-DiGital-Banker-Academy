@@ -38,10 +38,13 @@ BASELINE_PREDS = {"persistence": persistence_preds, "momentum_lag": momentum_pre
 NOTES = {
     "hit": "적중 = 유형이 기대하는 방향으로 다음 달 |변화| ≥ max(비율 × |당월|, 최소 금액)(config.hit_rules). "
            "정적 유형(교차판매·디지털·한도 점검·정기 점검)은 방향이 없어 건수만 센다.",
-    "base_rate": "기저율 = 같은 달 활성 세그먼트(엔진 대상) 전체의 적중 비율 = 무작위 추천의 기대 정밀도(lift 1).",
+    "base_rate": "기저율 = 같은 달 활성 세그먼트(엔진 대상) 전체의 적중 비율 = 무작위 추천의 기대 정밀도(lift 1). "
+                 "조건부 기저율(cond_base_rate)은 유형의 발동 전제(카드 > 0, 대출 보유, 순유입 > 0, 이탈 방지는 순유출 등 "
+                 "예측과 무관한 당월 값 조건)를 만족하는 활성 세그먼트의 적중 비율이고, cond_lift가 예측의 몫이다.",
     "alerts": "엔진에는 경보를 넘기지 않는다. 경보는 트리거·점수에 쓰지 않으므로 유형·점수가 같다.",
     "paths": "경로 분해는 활성 세그먼트의 예금 하락 신호별 방어 적중률이다. 경보 하락은 M-1 기준 M 예측 대비 실적의 "
-             "대칭 log 비율(예금 하한 100백만원, -15%)이고, 그 모델의 전월 예측이 있을 때만 계산한다.",
+             "대칭 log 비율(예금 하한 100백만원, -15%)이고, 그 모델의 전월 예측이 있을 때만 계산한다. "
+             "조건부 기저율은 예금 하락 트리거가 가능한 세그먼트(방어 ∪ 이탈 방지 발동 전제)의 적중 비율이다.",
     "capture": "포착률 = 선택한 세그먼트의 다음 달 예금 감소액 합 / 활성 세그먼트 전체 감소액 합.",
 }
 
@@ -93,9 +96,9 @@ def main(argv=None) -> None:
     by_type = res.pooled_by_type()
     md = ["# 추천 사후 검증", "", f"기준월 {args.start} ~ {args.end}, 모델 {', '.join(summ['config']['models'])}", ""]
     md += [f"- {v}" for v in NOTES.values()] + [""]
-    md += ["## 유형별 다음 달 적중률(통합)", "", _md_table(by_type[["model", "action_type", "n_per_month", "precision", "base_rate", "lift"]].round(3))]
+    md += ["## 유형별 다음 달 적중률(통합)", "", _md_table(by_type[["model", "action_type", "n_per_month", "precision", "base_rate", "lift", "cond_base_rate", "cond_lift"]].round(3))]
     md += ["## 방어 목록 상위 k", "", _md_table(res.pooled_topk().round(3))]
-    md += ["## 예금 하락 트리거 경로", "", _md_table(res.pooled_paths()[["model", "path", "n", "precision", "base_rate", "lift"]].round(3))]
+    md += ["## 예금 하락 트리거 경로", "", _md_table(res.pooled_paths()[["model", "path", "n", "precision", "base_rate", "lift", "cond_base_rate", "cond_lift"]].round(3))]
     md += ["## 전역 목록 상위 10", "", _md_table(pd.DataFrame(summ["exec_top10"]))]
     (out / "reco_backtest.md").write_text("\n".join(md), encoding="utf-8")
     print((out / "reco_backtest.md").read_text(encoding="utf-8"))

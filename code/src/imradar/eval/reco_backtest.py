@@ -7,6 +7,8 @@ lag만 쓰는 추세 외삽(`momentum_preds`, y_M + (y_M − y_{M−1}))은 패�
 - 적중(HIT_RULES): 유형이 기대하는 방향으로 다음 달 |변화| ≥ max(비율 × |당월|, 최소 금액). 방향이 없는 정적
   유형(교차판매·디지털·한도 점검·정기 점검)은 건수만 센다.
 - 기저율: 같은 달 활성 세그먼트(엔진 대상) 전체의 적중 비율. 무작위 추천의 기대 정밀도와 같다.
+  조건부 기저율은 유형의 발동 전제(예측과 무관한 당월 값 조건: 카드 > 0, 대출 보유, 순유입 > 0 등)를
+  만족하는 활성 세그먼트의 적중 비율이다. 전제만으로 생기는 차이를 빼고 예측의 몫을 보려면 cond_lift를 본다.
 - 방어 목록(DEPOSIT_DEFENSE ∪ CHURN_PREVENTION) 상위 k: 적중률, 실현 유출액 포착률(선택 세그먼트의 다음 달
   예금 감소액 합 / 활성 세그먼트 전체 감소액 합), 오라클(실제 감소액 상위 k)과 무작위 k개 비교.
 - 트리거 경로 분해(예금 하락): 예측 하락 > 임계, 전월 대비 하락 > 임계(lag), 당월 예금 하락 경보(M−1 기준 M 예측
@@ -131,9 +133,32 @@ def outcomes(panel: pd.DataFrame, month: pd.Timestamp, cfg: RadarConfig) -> pd.D
         cur, d = out[kpi], out[f"{kpi}_next"] - out[kpi]
         need = np.maximum(rel * cur.abs(), min_abs)
         out[f"hit_{t}"] = (direction * d >= need) & (direction * d > 0)
+    for t, pre in _preconditions(out, cfg).items():
+        out[f"pre_{t}"] = pre
     out["outflow"] = np.maximum(out[DEPOSIT] - out[f"{DEPOSIT}_next"], 0.0)
     out["vanished"] = out["cc_next"].fillna(0) <= 0
     return out
+
+
+def _preconditions(out: pd.DataFrame, cfg: RadarConfig) -> Dict[str, pd.Series]:
+    """유형별 발동 전제: 엔진 트리거 중 예측과 무관한 당월 값 조건(예측 ≥ 0 가정). 조건부 기저율의 분모."""
+    def col(kpi):
+        return out[kpi].fillna(0.0) if kpi in out.columns else pd.Series(0.0, index=out.index)
+
+    def base(kpi):
+        return float(cfg.nba_pct_min_base.get(kpi, cfg.nba_pct_default_min_base))
+
+    dep, loan, card, net = col(DEPOSIT), col(LOAN), col(CARD), col(NET)
+    can_drop = dep > cfg.nba_defense_drop_pct * np.maximum(dep.abs(), base(DEPOSIT))
+    has_loan = loan >= cfg.nba_loan_min
+    return {
+        "DEPOSIT_DEFENSE": can_drop & (net >= 0),
+        "CHURN_PREVENTION": can_drop & (net < 0),
+        "GROWTH_OPPORTUNITY": net > 0,
+        "LOAN_EXPANSION": has_loan,
+        "CREDIT_RISK": has_loan & (net < 0),
+        "CARD_DROP": (card > 0) & (card > cfg.nba_card_drop_pct * np.maximum(card.abs(), base(CARD))),
+    }
 
 
 def _deposit_paths(out: pd.DataFrame, preds_m: pd.DataFrame, preds_prev: Optional[pd.DataFrame], cfg: RadarConfig) -> Dict[str, pd.Series]:
@@ -173,20 +198,22 @@ PATH_GROUPS = (
 
 @dataclass
 class RecoBacktestResult:
-    by_type: pd.DataFrame  # model, month, action_type, n, hits, base_n, base_hits, vanished
+    by_type: pd.DataFrame  # model, month, action_type, n, hits, base_n, base_hits, cond_n, cond_hits, vanished
     topk: pd.DataFrame  # model, month, k, list, hit, capture, oracle_capture, random_hit, random_capture
-    paths: pd.DataFrame  # model, month, path, n, hits, base_n, base_hits
+    paths: pd.DataFrame  # model, month, path, n, hits, base_n, base_hits, cond_n, cond_hits(예금 하락 가능 세그먼트)
     composition: pd.DataFrame  # model, month, global_top10 유형·동점, 전역 목록 유형 분포
     config: Dict = field(default_factory=dict)
 
     def pooled_by_type(self) -> pd.DataFrame:
         g = self.by_type.groupby(["model", "action_type"], sort=True)
-        p = g[["n", "hits", "base_n", "base_hits", "vanished"]].sum(min_count=1)
+        p = g[["n", "hits", "base_n", "base_hits", "cond_n", "cond_hits", "vanished"]].sum(min_count=1)
         p["months"] = g["month"].nunique()
         p["n_per_month"] = p["n"] / p["months"]
         p["precision"] = p["hits"] / p["n"].replace(0, np.nan)
         p["base_rate"] = p["base_hits"] / p["base_n"].replace(0, np.nan)
         p["lift"] = p["precision"] / p["base_rate"]
+        p["cond_base_rate"] = p["cond_hits"] / p["cond_n"].replace(0, np.nan)
+        p["cond_lift"] = p["precision"] / p["cond_base_rate"]
         p["vanish_rate"] = p["vanished"] / p["n"].replace(0, np.nan)
         return p.reset_index()
 
@@ -196,10 +223,12 @@ class RecoBacktestResult:
 
     def pooled_paths(self) -> pd.DataFrame:
         g = self.paths.groupby(["model", "path"], sort=False)
-        p = g[["n", "hits", "base_n", "base_hits"]].sum()
+        p = g[["n", "hits", "base_n", "base_hits", "cond_n", "cond_hits"]].sum()
         p["precision"] = p["hits"] / p["n"].replace(0, np.nan)
         p["base_rate"] = p["base_hits"] / p["base_n"].replace(0, np.nan)
         p["lift"] = p["precision"] / p["base_rate"]
+        p["cond_base_rate"] = p["cond_hits"] / p["cond_n"].replace(0, np.nan)
+        p["cond_lift"] = p["precision"] / p["cond_base_rate"]
         return p.reset_index()
 
 
@@ -257,10 +286,12 @@ def run_reco_backtest(
                 rec = {**key, "action_type": t, "n": int(len(g)), "base_n": int(len(out))}
                 hit_col = f"hit_{t}"
                 if hit_col in out.columns:
+                    pre = out[f"pre_{t}"] if f"pre_{t}" in out.columns else pd.Series(True, index=out.index)
                     rec["hits"] = int(out.loc[g["segment_id"], hit_col].sum())
                     rec["base_hits"] = int(out[hit_col].sum())
+                    rec["cond_n"], rec["cond_hits"] = int(pre.sum()), int(out.loc[pre, hit_col].sum())
                 else:
-                    rec["hits"], rec["base_hits"] = np.nan, np.nan
+                    rec["hits"], rec["base_hits"], rec["cond_n"], rec["cond_hits"] = np.nan, np.nan, np.nan, np.nan
                 rec["vanished"] = int(out.loc[g["segment_id"], "vanished"].sum())
                 by_type.append(rec)
             ret = actions[actions["action_type"].isin(RETENTION_TYPES)].sort_values(
@@ -268,12 +299,14 @@ def run_reco_backtest(
             topk += _topk_rows(key["model"], key["month"], "retention", ret["segment_id"].drop_duplicates(),
                                out, "hit_DEPOSIT_DEFENSE", top_ks, rng, n_random)
             sig = _deposit_paths(out, preds_m, preds_prev, cfg)
+            can_drop = out["pre_DEPOSIT_DEFENSE"] | out["pre_CHURN_PREVENTION"]
             for name, needs_alert, fn in PATH_GROUPS:
                 if needs_alert and "alert" not in sig:
                     continue
                 m = fn(sig).astype(bool)
                 paths.append({**key, "path": name, "n": int(m.sum()), "hits": int(out.loc[m, "hit_DEPOSIT_DEFENSE"].sum()),
-                              "base_n": int(len(out)), "base_hits": int(out["hit_DEPOSIT_DEFENSE"].sum())})
+                              "base_n": int(len(out)), "base_hits": int(out["hit_DEPOSIT_DEFENSE"].sum()),
+                              "cond_n": int(can_drop.sum()), "cond_hits": int(out.loc[can_drop, "hit_DEPOSIT_DEFENSE"].sum())})
             t10 = top.head(10)
             hits10 = [bool(out.at[s, f"hit_{t}"]) for s, t in zip(t10["segment_id"], t10["action_type"]) if f"hit_{t}" in out.columns]
             comp.append({
