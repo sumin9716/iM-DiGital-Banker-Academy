@@ -127,3 +127,12 @@ def test_train_lgbm_cv_scores_have_no_smape(target_panel):
     fm = train_lgbm_forecast(target_panel, kpi_col="log1p_예금총잔액", horizon=1, cfg=LIGHT,
                              categorical_cols=LIGHT.segment_keys, use_cv=True, cv_folds=2)
     assert set(fm.cv_scores) == {"mae", "rmse", "r2"}
+
+
+def test_train_lgbm_has_no_ineffective_subsample(target_panel):
+    # bagging_freq=0이면 subsample은 쓰이지 않으므로 설정하지 않는다(설정해도 예측이 같음)
+    fm = train_lgbm_forecast(target_panel, kpi_col="log1p_예금총잔액", horizon=1, cfg=LIGHT,
+                             categorical_cols=LIGHT.segment_keys)
+    params = fm.model.get_params()
+    assert params["subsample"] == 1.0 and params["subsample_freq"] == 0
+    assert not hasattr(RadarConfig(), "lgbm_subsample")

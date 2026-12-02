@@ -90,7 +90,6 @@ class RadarConfig:
     lgbm_n_estimators: int = 800
     lgbm_learning_rate: float = 0.05
     lgbm_num_leaves: int = 63
-    lgbm_subsample: float = 0.9
     lgbm_colsample_bytree: float = 0.9
     lgbm_random_state: int = 42
 

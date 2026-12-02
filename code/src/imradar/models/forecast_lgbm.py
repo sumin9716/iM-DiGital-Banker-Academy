@@ -141,7 +141,6 @@ def train_lgbm_forecast(
         'learning_rate': cfg.lgbm_learning_rate,
         'num_leaves': cfg.lgbm_num_leaves,
         'max_depth': cfg.lgbm_max_depth,
-        'subsample': cfg.lgbm_subsample,
         'colsample_bytree': cfg.lgbm_colsample_bytree,
         'random_state': cfg.lgbm_random_state,
         'n_jobs': -1,
