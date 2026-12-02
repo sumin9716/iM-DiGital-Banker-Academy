@@ -85,6 +85,11 @@ def _validate_full_panel(df: pd.DataFrame, cfg: RadarConfig, path: Path) -> None
         raise ValueError(f"{path}: 필수 열이 없습니다: {missing}")
     if df.duplicated(["segment_id", "month"]).any():
         raise ValueError(f"{path}: (segment_id, month) 중복 행이 있습니다.")
+    periods = pd.PeriodIndex(df["month"].drop_duplicates(), freq="M").sort_values()
+    expected = pd.period_range(periods.min(), periods.max(), freq="M")
+    if len(periods) != len(expected):
+        missing_months = sorted(set(expected.astype(str)) - set(periods.astype(str)))
+        raise ValueError(f"{path}: 월이 연속되지 않습니다(빠진 달: {missing_months[:5]}).")
     n_months = df["month"].nunique()
     sizes = df.groupby("segment_id").size()
     if not (sizes == n_months).all():
@@ -126,6 +131,14 @@ def load_base_panel(path: PathLike, cfg: Optional[RadarConfig] = None, legacy_or
 
     external = None
     if external_cols:
+        # 외부지표는 월마다 한 값이다. 세그먼트마다 다르면 목록에 없는 기초·KPI 열이므로 뭉개지 않고 멈춘다.
+        n_values = base.groupby("month")[external_cols].nunique(dropna=False).max()
+        varying = list(n_values[n_values > 1].index)
+        if varying:
+            raise ValueError(
+                f"{path}: 월별 외부지표로 분류됐지만 세그먼트마다 값이 다른 열이 있습니다: {varying[:10]}. "
+                "기초 열이면 PANEL_CORE_COLS에, KPI·파생 열이면 kpi_output_cols나 DERIVED_COL_PATTERN에 추가하세요."
+            )
         external = base.groupby("month", sort=True)[external_cols].first().reset_index()
 
     panel = base[internal_cols].copy()

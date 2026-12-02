@@ -81,6 +81,25 @@ def test_load_base_panel_rejects_incomplete_panel(tmp_path, raw_feature_panel, c
         load_base_panel(path, cfg)
 
 
+def test_load_base_panel_rejects_unknown_segment_level_column(tmp_path, raw_feature_panel, cfg):
+    # 기초 열 목록에 없는 세그먼트 수준 열(예: 관측 플래그)을 월별 외부지표로 뭉개지 않는다
+    _, fp = raw_feature_panel
+    panel = fp.panel_fe.assign(is_observed=(fp.panel_fe["customer_count"] > 0).astype(int))
+    path = save_feature_panel(panel, tmp_path / "segment_panel.parquet", meta={})
+    with pytest.raises(ValueError, match="is_observed"):
+        load_base_panel(path, cfg)
+
+
+def test_load_base_panel_rejects_month_gap(tmp_path, raw_feature_panel, cfg):
+    # lag는 행 단위 shift라 빠진 달이 있으면 lag1이 2개월 전 값이 된다
+    _, fp = raw_feature_panel
+    gap = fp.panel_fe[fp.panel_fe["month"] != pd.Timestamp("2023-06-01")]
+    path = tmp_path / "gap.parquet"
+    gap.to_parquet(path, index=False)
+    with pytest.raises(ValueError, match="연속"):
+        load_base_panel(path, cfg)
+
+
 def test_save_feature_panel_writes_meta_with_feature_version(tmp_path, raw_feature_panel):
     _, fp = raw_feature_panel
     path = save_feature_panel(fp.panel_fe, tmp_path / "segment_panel.parquet", meta={"source": "raw"})
