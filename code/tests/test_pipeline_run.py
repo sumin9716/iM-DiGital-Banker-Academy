@@ -125,10 +125,11 @@ def test_stale_outputs_are_reported_and_not_read(raw_plain_run, tmp_path):
     raw_out, _ = raw_plain_run
     out_dir = tmp_path / "out"
     (out_dir / "dashboard").mkdir(parents=True)
-    # 이번 실행에서는 FX를 만들 수 없는데(환율 열 없음) 이전 실행의 FX 산출물이 남아 있는 상황
-    pd.DataFrame({"segment_id": ["STALE_SEGMENT_SENTINEL"], "fx_total": [1.0]}).to_csv(
-        out_dir / "fx_segment_scores.csv", index=False
-    )
+    # 이번 실행에서는 FX를 만들 수 없는데(환율 열 없음) 이전 실행의 FX 산출물이 남아 있는 상황.
+    # 경영 요약이 이 파일을 읽으면 FX TOP 3 표에 센티널이 나오도록 점수 열을 갖춘다.
+    pd.DataFrame({
+        "segment_id": ["STALE_SEGMENT_SENTINEL"], "FX총액": [1.0], "opportunity_score": [99.0], "risk_score": [99.0],
+    }).to_csv(out_dir / "fx_segment_scores.csv", index=False)
     (out_dir / "dashboard" / "05_fx_radar.html").write_text("old", encoding="utf-8")
     res = run_mvp(_panel_opts(raw_out, out_dir))
     assert res.fx is None
@@ -136,6 +137,7 @@ def test_stale_outputs_are_reported_and_not_read(raw_plain_run, tmp_path):
     assert set(m["stale_outputs"]) == {"fx_segment_scores.csv", "dashboard/05_fx_radar.html"}
     html = (out_dir / "dashboard" / "00_executive_summary.html").read_text(encoding="utf-8")
     assert "STALE_SEGMENT_SENTINEL" not in html
+    assert "FX 기회 TOP 3" not in html
 
 
 def test_soft_step_failure_is_recorded_and_strict_aborts(raw_plain_run, tmp_path, monkeypatch):
@@ -207,3 +209,19 @@ def test_cli_panel_mode_runs_end_to_end(raw_plain_run, tmp_path):
     m = _manifest(out_dir)
     assert m["status"] == "ok"
     assert m["args"]["panel_path"].endswith("segment_panel.parquet")
+
+
+def test_skip_train_ensemble_without_saved_ensemble_falls_back_to_lgbm(raw_plain_run, monkeypatch, cfg):
+    # 저장된 앙상블이 없으면 앞 KPI의 앙상블을 등록하거나 NameError를 내지 않고 LightGBM을 읽는다
+    import imradar.pipelines.forecasting as forecasting
+
+    raw_out, raw_res = raw_plain_run
+    monkeypatch.setattr(forecasting, "ENSEMBLE_DEPS_AVAILABLE", True)
+    tr = forecasting.train_models(
+        raw_res.features.panel_fe, raw_res.features.model_targets, cfg,
+        save_dir=str(raw_out / "unused"), load_dir=str(raw_out / "models"), skip_train=True, strategy="ensemble",
+    )
+    assert tr.strategy == "ensemble"
+    assert len(tr.registry) == len(raw_res.features.model_targets) * len(cfg.horizons)
+    assert {e["type"] for e in tr.registry.values()} == {"lgbm"}
+    assert len(tr.loaded) == len(tr.registry)
