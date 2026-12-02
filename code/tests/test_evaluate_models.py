@@ -97,3 +97,25 @@ def test_evaluate_models_reads_eval_folder_of_three_model_sets(panel_and_model, 
     _load_script().main(_argv(panel_path, model_dir, out_csv))
     df = pd.read_csv(out_csv)
     assert len(df) == 1 and df["model_type"].tolist() == ["lgbm_level_log"]
+
+
+def test_evaluate_models_adds_baseline_rows_from_selection(panel_and_model, tmp_path):
+    """선택표(model_registry.json)에서 기준선으로 고른 KPI × h는 pkl이 없어도 기준선 지표 행으로 넣는다."""
+    from imradar.models.selection import fixed_selection
+
+    panel_path, model_dir = panel_and_model
+    (model_dir / "eval").mkdir()
+    (model_dir / "lgbm_예금총잔액_h1.pkl").rename(model_dir / "eval" / "lgbm_예금총잔액_h1.pkl")
+    sel = fixed_selection({("예금총잔액", 1): "lgbm_level_log", ("예금총잔액", 2): "persistence",
+                           ("순유입", 1): "seasonal_naive"})
+    (model_dir / "model_registry.json").write_text(json.dumps(sel, ensure_ascii=False), encoding="utf-8")
+    out_csv = tmp_path / "eval.csv"
+    _load_script().main(_argv(panel_path, model_dir, out_csv))
+    df = pd.read_csv(out_csv).set_index(["kpi", "horizon"])
+    assert sorted(df.index) == [("순유입", 1), ("예금총잔액", 1), ("예금총잔액", 2)]
+    assert df.loc[("예금총잔액", 1), "model_type"] == "lgbm_level_log"
+    naive, snaive = df.loc[("예금총잔액", 2)], df.loc[("순유입", 1)]
+    assert naive["model_type"] == "naive" and pd.isna(naive["model_file"])
+    assert naive["wape"] == pytest.approx(naive["wape_naive"]) and naive["r2"] == pytest.approx(naive["r2_naive"])
+    assert snaive["model_type"] == "seasonal_naive" and snaive["target_col"] == "slog1p_순유입"
+    assert snaive["wape"] == pytest.approx(snaive["wape_snaive"])

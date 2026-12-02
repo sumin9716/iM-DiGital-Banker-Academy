@@ -13,6 +13,8 @@ import sys
 sys.path.insert(0, str(SRC_ROOT))
 
 from imradar.data.panel_store import panel_feature_version
+from imradar.eval.backtest import BASELINE_COLUMNS
+from imradar.eval.frames import evaluate_predictions
 from imradar.eval.metrics import REPRESENTATIVE_COLS
 from imradar.features.kpi import TARGET_COLS
 from imradar.features.version import (
@@ -22,6 +24,7 @@ from imradar.features.version import (
     model_feature_version,
 )
 from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast
+from imradar.models.selection import MODEL_REGISTRY_NAME, load_model_registry
 from imradar.utils import to_month_start
 
 
@@ -42,7 +45,10 @@ def _parse_horizon(name: str) -> int:
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(description="Evaluate saved evaluation models (<model_dir>/eval/*.pkl)")
+    parser = argparse.ArgumentParser(
+        description="Evaluate saved evaluation models (<model_dir>/eval/*.pkl) and baseline entries of "
+        "<model_dir>/model_registry.json"
+    )
     parser.add_argument("--panel_path", default=str(REPO_ROOT / "outputs" / "segment_panel.parquet"))
     parser.add_argument("--model_dir", default=str(REPO_ROOT / "outputs" / "models"))
     parser.add_argument("--out_csv", default=str(REPO_ROOT / "outputs" / "model_evaluation.csv"))
@@ -61,6 +67,7 @@ def main(argv=None) -> None:
     test_end = to_month_start(args.test_end) if args.test_end else None
 
     # 모델 세 벌을 폴더로 나눈 뒤로는 평가용(<model_dir>/eval)만 평가한다. eval 폴더가 없으면 예전처럼 model_dir 바로 아래
+    selection_path = Path(args.model_dir) / MODEL_REGISTRY_NAME
     model_dir = Path(args.model_dir)
     if (model_dir / "eval").is_dir():
         model_dir = model_dir / "eval"
@@ -100,7 +107,24 @@ def main(argv=None) -> None:
         })
         rows.append(metrics)
 
+    # 선택표에서 기준선으로 고른 KPI × h는 pkl이 없으므로 같은 평가 행에서 기준선 지표를 낸다
+    if selection_path.exists():
+        for (kpi, horizon), entry in load_model_registry(selection_path).items():
+            col = BASELINE_COLUMNS.get(entry["type"])
+            target_col = entry.get("target_col") or TARGET_COLS.get(kpi)
+            if col is None or target_col not in df.columns:
+                continue
+            metrics = evaluate_predictions(
+                df, target_col, int(horizon), lambda d, c=col: d[c].to_numpy(dtype="float64"),
+                test_start_month=test_start, test_end_month=test_end,
+            )
+            metrics.update({"model_type": entry["type"], "kpi": kpi, "target_col": target_col,
+                            "horizon": int(horizon), "model_file": None, "feature_version": None})
+            rows.append(metrics)
+
     out_df = _order_columns(pd.DataFrame(rows))
+    if not out_df.empty:
+        out_df = out_df.sort_values(["kpi", "horizon"], kind="stable").reset_index(drop=True)
     out_df.to_csv(args.out_csv, index=False, encoding="utf-8-sig")
     print(f"Saved evaluation: {args.out_csv}")
 
