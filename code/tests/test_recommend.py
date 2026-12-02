@@ -179,6 +179,16 @@ def test_digital_rules_skip_segments_without_channel_transactions():
     assert "DIGITAL_ONBOARD" in _by_type(generate_enhanced_actions(row, {}, top_k=20))
 
 
+def test_auto_transfer_rule_is_kept_and_skips_segments_without_channel_transactions():
+    # 통합 전 규칙 엔진의 자동이체 규칙을 옮긴다(채널 거래가 없으면 비중을 알 수 없어 내지 않음)
+    chans = {"창구거래금액__sum": 9.0, "ATM거래금액__sum": 0.0, "자동이체금액__sum": 0.5}
+    a = _by_type(generate_enhanced_actions(_row(자동이체비중=0.05, 디지털거래금액=5.0, **chans), {}, top_k=20))["AUTO_TRANSFER"]
+    assert a.urgency == "LOW" and a.category == "DIGITAL" and "자동이체비중 5%" in a.rationale
+    zero = {k: 0.0 for k in chans}
+    assert "AUTO_TRANSFER" not in _by_type(generate_enhanced_actions(_row(자동이체비중=0.0, 디지털거래금액=0.0, **zero), {}, top_k=20))
+    assert "AUTO_TRANSFER" not in _by_type(generate_enhanced_actions(_row(자동이체비중=0.3, **chans), {}, top_k=20))
+
+
 def test_static_types_rank_below_comparable_predicted_changes():
     row = _row(예금총잔액=2000.0, 카드총사용=1.0)
     acts = generate_enhanced_actions(row, {"예금총잔액": 1900.0}, top_k=20)

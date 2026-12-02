@@ -25,7 +25,7 @@ def _types(actions) -> set:
 
 def test_missing_shares_do_not_trigger_low_share_rules():
     row = _row(디지털비중=np.nan, 자동이체비중=np.nan, 한도소진율=np.nan)
-    assert not {"DIGITAL_ONBOARD", "LIQUIDITY_STRESS"} & _types(generate_enhanced_actions(row, {}, top_k=20))
+    assert not {"DIGITAL_ONBOARD", "AUTO_TRANSFER", "LIQUIDITY_STRESS"} & _types(generate_enhanced_actions(row, {}, top_k=20))
 
 
 def test_missing_amounts_are_treated_as_zero():

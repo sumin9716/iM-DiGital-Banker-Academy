@@ -1,7 +1,7 @@
 """세그먼트 NBA(Next Best Action) 규칙 엔진. 금액 단위는 백만원.
 
 - 대상: 당월 관측 세그먼트(features.eligibility의 current 기준, 고객 수 ≥ cfg.nba_min_customers)
-- 트리거: 다음 달 예측 변화율(방어·이탈 방지·성장·대출·신용·카드) 또는 세그먼트 상태(교차판매·디지털·한도 점검)
+- 트리거: 다음 달 예측 변화율(방어·이탈 방지·성장·대출·신용·카드) 또는 세그먼트 상태(교차판매·디지털·자동이체·한도 점검)
 - 점수: priority_score(방향 변화율, 변화 금액) 한 척도. 정적 유형은 관련 금액의 cfg.nba_static_pct 변화로 본다
 - 잔차 경보는 트리거·점수에 쓰지 않고 같은 KPI 액션의 사유 문구와 alert_flag 열에만 남긴다
 - 전월 실적(lag)은 사유 문구에만 쓴다(다음 달 예금은 평균으로 되돌아가는 경향이 있어 점수에 넣지 않음)
@@ -294,7 +294,7 @@ def generate_enhanced_actions(
             f"{tier} 고객 + 순유입 {format_amount(net)}(예금의 {net / dep:.0%}) → PB 연결 및 자산관리 포트폴리오 제안",
             f"{tier} | 순유입 양호", static_score(net), "LOW", "CROSS_SELL")
 
-    # 8. 디지털(채널 거래가 없으면 비중을 알 수 없어 쓰지 않는다)
+    # 8. 디지털·자동이체(채널 거래가 없으면 비중을 알 수 없어 쓰지 않는다)
     digital_share = _share(row, "디지털비중")
     thr = cfg.digital_onboard_threshold
     if digital_share < thr and dep_pc >= cfg.nba_digital_dep_pc:
@@ -306,6 +306,13 @@ def generate_enhanced_actions(
         add("DIGITAL_PREMIUM", "🌟 디지털 VIP 혜택",
             f"디지털 활성 {tier} 고객(디지털비중 {digital_share:.0%}) → 디지털 VIP 프로그램 안내로 로열티 강화",
             f"디지털 활성 | {tier}", static_score(dep), "LOW", "DIGITAL")
+    auto_share = _share(row, "자동이체비중")
+    a_thr = cfg.auto_transfer_threshold
+    if auto_share < a_thr and dep_pc >= cfg.nba_digital_dep_pc:
+        add("AUTO_TRANSFER", "🔄 자동이체/CMS 활성화",
+            f"자동이체비중 {auto_share:.0%}(목표 {a_thr:.0%} 대비 {(a_thr - auto_share) * 100:.0f}%p 부족)"
+            " → CMS/정기결제 자동화 도입 권장",
+            f"자동이체비중 {auto_share:.0%}", static_score(dep), "LOW", "DIGITAL")
 
     # 9. 해당 규칙이 없으면 정기 점검(점수 0, 전역 목록에 넣지 않음)
     if not cands:
