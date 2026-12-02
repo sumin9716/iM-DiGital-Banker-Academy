@@ -51,7 +51,12 @@ def value_at_offset(
     """같은 세그먼트의 months개월 뒤(음수면 앞) 값. 그 달 행이 없으면 NaN.
 
     행 위치가 아니라 (세그먼트, 월)로 찾으므로 입력 행 순서·빠진 달과 무관하다.
+    values가 Series면 panel 인덱스 라벨로 맞춘다(중복 인덱스면 같은 순서여야 한다).
     """
+    if isinstance(values, pd.Series) and not values.index.equals(panel.index):
+        if not (panel.index.is_unique and values.index.is_unique):
+            raise ValueError("values 인덱스가 panel 인덱스와 다릅니다(중복 인덱스에서는 같은 순서여야 함).")
+        values = values.reindex(panel.index)
     seg = panel[group_col].to_numpy()
     mnum = _month_number(panel[time_col])
     key = pd.MultiIndex.from_arrays([seg, mnum])

@@ -17,6 +17,7 @@ from imradar.features.eligibility import (
     observed_segments,
     observed_to_observed,
     restrict_to_observed,
+    value_at_offset,
 )
 
 MONTHS = pd.date_range("2024-01-01", periods=6, freq="MS")
@@ -116,3 +117,15 @@ def test_duplicate_segment_month_is_rejected():
     df = pd.concat([_panel(), _panel().head(1)])
     with pytest.raises(ValueError, match="중복"):
         classify_activity(df)
+
+
+def test_value_at_offset_aligns_values_by_label_not_position():
+    df = _panel()
+    values = df["customer_count"].iloc[::-1]  # 같은 라벨, 다른 순서
+    got = value_at_offset(df, values, -1)
+    expected = value_at_offset(df, df["customer_count"], -1)
+    np.testing.assert_array_equal(got.to_numpy(), expected.to_numpy())
+    # 중복 인덱스에서는 라벨로 맞출 수 없으니 순서가 다르면 멈춘다
+    messy = _messy(df)
+    with pytest.raises(ValueError, match="인덱스"):
+        value_at_offset(messy, messy["customer_count"].iloc[::-1], -1)
