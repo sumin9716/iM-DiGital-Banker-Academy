@@ -39,9 +39,14 @@ def build_parser() -> argparse.ArgumentParser:
         "Default: <out_dir>/models when training, <model_dir> with --skip_train",
     )
     parser.add_argument("--external_dir", default=None, help="Path to external data directory (optional)")
-    parser.add_argument("--train_end", default=None, help="Train end month (YYYYMM), e.g., 202411. If not set, use all.")
-    parser.add_argument("--test_start", default="202401", help="Backtest start month (YYYYMM)")
-    parser.add_argument("--test_end", default="202412", help="Backtest end month (YYYYMM)")
+    parser.add_argument(
+        "--train_end",
+        default=None,
+        help="Last origin month (YYYYMM) of the evaluation models (models/eval). Default: month before --test_start. "
+        "Production models (models/prod) always use every labelled row.",
+    )
+    parser.add_argument("--test_start", default="202401", help="First origin month (YYYYMM) of the holdout metrics")
+    parser.add_argument("--test_end", default="202412", help="Last origin month (YYYYMM) of the holdout metrics")
     parser.add_argument("--topn_watchlist", type=int, default=50, help="Top-N watchlist size")
     parser.add_argument("--use_external", action="store_true", help="Use external macro data")
     parser.add_argument("--skip_train", action="store_true", help="Skip training and load saved models")
