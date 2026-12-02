@@ -1,6 +1,9 @@
 # 선택 기능용 패키지
 -r requirements.txt
 
+# SHAP TreeExplainer (lgbm_contrib.compute_shap_values, advanced_features.py). 없으면 LightGBM pred_contrib를 쓴다.
+shap>=0.44
+
 # 앙상블 모델 (forecast_ensemble.py, --model_strategy ensemble/auto, advanced_model_improvements.py)
 xgboost>=2.0
 catboost>=1.2
