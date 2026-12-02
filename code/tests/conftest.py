@@ -126,3 +126,40 @@ def _write_usd_krw_daily(directory, start: str = "2021-06-01", end: str = "2025-
 def write_usd_krw_daily():
     """일별 환율 CSV를 주어진 폴더에 쓰는 함수."""
     return _write_usd_krw_daily
+
+
+def _make_target_panel(n_months: int = 30, start: str = "2022-01-01") -> pd.DataFrame:
+    """평가·백테스트용 세그먼트-월 패널(외부지표 없음).
+
+    s1은 앞 6개월이 pre_birth(KPI·고객 수 결측), s2는 2023-05~07 고객 0(KPI 0), s3은 예금이 늘 0이다.
+    """
+    keys = RadarConfig().segment_keys
+    months = pd.date_range(start, periods=n_months, freq="MS")
+    rows = []
+    for i, seg in enumerate(_SYNTH_SEGMENTS[:6]):
+        for t, m in enumerate(months):
+            pre = i == 1 and t < 6
+            empty = i == 2 and 16 <= t <= 18
+            dep = 100.0 * (i + 1) * (1 + 0.02 * t) * (1 + 0.1 * np.sin(2 * np.pi * t / 12))
+            net = 10.0 * (i + 1) * np.cos(2 * np.pi * t / 6 + i)
+            if empty:
+                dep, net = 0.0, 0.0
+            if i == 3:
+                dep = 0.0
+            rows.append({
+                "segment_id": f"s{i}", "month": m, "pre_birth": int(pre),
+                "customer_count": np.nan if pre else (0.0 if empty else float(3 + i)),
+                "예금총잔액": np.nan if pre else dep, "순유입": np.nan if pre else net,
+                **dict(zip(keys, seg)),
+            })
+    df = pd.DataFrame(rows)
+    df["log1p_예금총잔액"] = np.log1p(df["예금총잔액"])
+    df["slog1p_순유입"] = np.sign(df["순유입"]) * np.log1p(np.abs(df["순유입"]))
+    df["log1p_예금총잔액__lag1"] = df.groupby("segment_id")["log1p_예금총잔액"].shift(1)
+    return df
+
+
+@pytest.fixture
+def target_panel() -> pd.DataFrame:
+    """세그먼트 6개 × 30개월(2022-01~2024-06) 패널."""
+    return _make_target_panel()

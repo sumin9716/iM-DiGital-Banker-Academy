@@ -20,9 +20,11 @@ import numpy as np
 import pandas as pd
 import lightgbm as lgb
 
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.metrics import r2_score
 from sklearn.feature_selection import SelectFromModel
 
+from imradar.eval.frames import evaluate_predictions
+from imradar.eval.metrics import rmse as _rmse
 from imradar.features.selection import non_feature_cols
 from imradar.features.version import FEATURE_VERSION, LEGACY_FEATURE_VERSION
 
@@ -96,18 +98,6 @@ class EnsembleModel:
     def load(path: Path) -> "EnsembleModel":
         with open(path, 'rb') as f:
             return pickle.load(f)
-
-
-# 메트릭 함수
-
-def _smape(y_true: np.ndarray, y_pred: np.ndarray, eps: float = 1e-9) -> float:
-    denom = (np.abs(y_true) + np.abs(y_pred)) / 2.0
-    denom = np.maximum(denom, eps)
-    return float(np.mean(np.abs(y_true - y_pred) / denom))
-
-
-def _rmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    return float(np.sqrt(mean_squared_error(y_true, y_pred)))
 
 
 # Optuna 하이퍼파라미터 튜닝
@@ -609,28 +599,9 @@ def evaluate_ensemble(
     test_start_month: Optional[pd.Timestamp] = None,
     test_end_month: Optional[pd.Timestamp] = None,
 ) -> Dict[str, float]:
-    """
-    앙상블 모델 평가
-    """
-    data = df.copy()
-    data[f"target__h{horizon}"] = data.groupby(group_col)[kpi_col].shift(-horizon)
-    data = data.dropna(subset=[f"target__h{horizon}"])
-
-    if test_start_month is not None:
-        data = data[data["month"] >= test_start_month]
-    if test_end_month is not None:
-        data = data[data["month"] <= test_end_month]
-
-    if len(data) == 0:
-        return {}
-
-    y_true = data[f"target__h{horizon}"].values
-    y_pred = predict_ensemble(model, data)
-
-    return {
-        'n': len(data),
-        'mae': float(mean_absolute_error(y_true, y_pred)),
-        'rmse': _rmse(y_true, y_pred),
-        'smape': _smape(y_true, y_pred),
-        'r2': float(r2_score(y_true, y_pred)),
-    }
+    """앙상블 모델 평가. 지표와 평가 행은 forecast_lgbm.evaluate_forecast와 같다. 평가 행이 없으면 빈 dict."""
+    met = evaluate_predictions(
+        df, kpi_col, horizon, lambda d: predict_ensemble(model, d),
+        test_start_month=test_start_month, test_end_month=test_end_month, group_col=group_col,
+    )
+    return met if met["n"] > 0 else {}

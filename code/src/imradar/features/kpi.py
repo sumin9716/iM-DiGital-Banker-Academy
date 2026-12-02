@@ -118,3 +118,23 @@ def inverse_target_transform(kpi: str, y: np.ndarray) -> np.ndarray:
     if kpi == "순유입":
         return inverse_signed_log1p(y)
     return inverse_log1p(y)
+
+
+def inverse_target_col(target_col: str, y: np.ndarray) -> np.ndarray:
+    """학습 대상 열 이름의 접두어(slog1p_/log1p_)로 원 척도로 되돌린다. 접두어가 없으면 그대로."""
+    y = np.asarray(y, dtype="float64")
+    if target_col.startswith("slog1p_"):
+        return inverse_signed_log1p(y)
+    if target_col.startswith("log1p_"):
+        return inverse_log1p(y)
+    return y
+
+
+def transform_target_col(target_col: str, x: np.ndarray) -> np.ndarray:
+    """원 척도 값을 학습 대상 열의 척도로 바꾼다(inverse_target_col의 역)."""
+    x = np.asarray(x, dtype="float64")
+    if target_col.startswith("slog1p_"):
+        return signed_log1p(x)
+    if target_col.startswith("log1p_"):
+        return safe_log1p(x)
+    return x

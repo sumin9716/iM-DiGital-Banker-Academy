@@ -9,10 +9,11 @@ import numpy as np
 import pandas as pd
 import lightgbm as lgb
 
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import TimeSeriesSplit
 
 from imradar.config import RadarConfig
+from imradar.eval.frames import evaluate_predictions
+from imradar.eval.metrics import mae, r2, rmse
 from imradar.features.selection import non_feature_cols
 from imradar.features.version import FEATURE_VERSION, LEGACY_FEATURE_VERSION
 
@@ -41,32 +42,6 @@ class ForecastModel:
         """파일에서 모델 로드"""
         with open(path, 'rb') as f:
             return pickle.load(f)
-
-
-def _smape(y_true: np.ndarray, y_pred: np.ndarray, eps: float = 1e-9) -> float:
-    """Symmetric Mean Absolute Percentage Error"""
-    denom = (np.abs(y_true) + np.abs(y_pred)) / 2.0
-    denom = np.maximum(denom, eps)
-    return float(np.mean(np.abs(y_true - y_pred) / denom))
-
-
-def _wmape(y_true: np.ndarray, y_pred: np.ndarray, eps: float = 1e-9) -> float:
-    """Weighted Mean Absolute Percentage Error"""
-    denom = np.sum(np.abs(y_true))
-    denom = max(float(denom), eps)
-    return float(np.sum(np.abs(y_true - y_pred)) / denom)
-
-
-def _mape(y_true: np.ndarray, y_pred: np.ndarray, eps: float = 1e-9) -> float:
-    """Mean Absolute Percentage Error"""
-    denom = np.abs(y_true)
-    denom = np.maximum(denom, eps)
-    return float(np.mean(np.abs(y_true - y_pred) / denom))
-
-
-def _rmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """Root Mean Squared Error"""
-    return float(np.sqrt(mean_squared_error(y_true, y_pred)))
 
 
 def get_feature_importance(model: lgb.LGBMRegressor, feature_cols: List[str]) -> pd.DataFrame:
@@ -185,7 +160,7 @@ def train_lgbm_forecast(
     # Time-series cross-validation
     if use_cv and len(X_train) >= cv_folds * 10:
         tscv = TimeSeriesSplit(n_splits=cv_folds)
-        cv_results = {'mae': [], 'rmse': [], 'smape': [], 'r2': []}
+        cv_results = {'mae': [], 'rmse': [], 'r2': []}
 
         for train_idx, val_idx in tscv.split(X_train):
             X_tr, X_val = X_train.iloc[train_idx], X_train.iloc[val_idx]
@@ -207,10 +182,9 @@ def train_lgbm_forecast(
                 cv_model.fit(X_tr, y_tr, categorical_feature=cat_cols)
 
             y_pred = cv_model.predict(X_val)
-            cv_results['mae'].append(float(mean_absolute_error(y_val, y_pred)))
-            cv_results['rmse'].append(_rmse(y_val, y_pred))
-            cv_results['smape'].append(_smape(y_val, y_pred))
-            cv_results['r2'].append(float(r2_score(y_val, y_pred)))
+            cv_results['mae'].append(mae(y_val, y_pred))
+            cv_results['rmse'].append(rmse(y_val, y_pred))
+            cv_results['r2'].append(r2(y_val, y_pred))
 
         cv_scores = cv_results
         if verbose:
@@ -335,39 +309,17 @@ def evaluate_forecast(
     test_end_month: Optional[pd.Timestamp] = None,
 ) -> Dict[str, float]:
     """
-    예측 모델 성능 평가 (확장된 메트릭)
-    
-    Returns:
-        Dict with n, mae, rmse, mape, smape, wmape, r2
+    원점월 t가 평가 구간인 행(pre_birth 제외, t+h 실적 있음)에서 예측을 지속성·계절 나이브와 비교한다.
+
+    키(imradar.eval.metrics): 변환 척도 n, mae, rmse, r2, r2_naive, r2_snaive, skill(지속성 대비),
+    원 척도 wape, wape_naive, wape_snaive, sum_ratio, smape_pct(보조), 세그먼트 상대오차 medae_log(_naive),
+    win_rate. obs_* 는 관측→관측 행(고객 수 t, t+h > 0), pos_* 는 양수→양수 행.
     """
-    data = df.sort_values([group_col, time_col]).copy()
-    data[f"target__h{fm.horizon}"] = data.groupby(group_col)[fm.kpi].shift(-fm.horizon)
-    data = data[(data.get("pre_birth", 0) == 0)].copy()
-    data = data.dropna(subset=[f"target__h{fm.horizon}"])
-
-    mask = np.ones(len(data), dtype=bool)
-    if test_start_month is not None:
-        mask &= data[time_col] >= test_start_month
-    if test_end_month is not None:
-        mask &= data[time_col] <= test_end_month
-
-    test = data.loc[mask].copy()
-    if test.empty:
-        return {"n": 0, "mae": np.nan, "rmse": np.nan, "mape": np.nan,
-                "smape": np.nan, "wmape": np.nan, "r2": np.nan}
-
-    y_true = test[f"target__h{fm.horizon}"].astype("float64").values
-    y_pred = predict_with_model(fm, test)
-
-    return {
-        "n": float(len(test)),
-        "mae": float(mean_absolute_error(y_true, y_pred)),
-        "rmse": _rmse(y_true, y_pred),
-        "mape": _mape(y_true, y_pred),
-        "smape": _smape(y_true, y_pred),
-        "wmape": _wmape(y_true, y_pred),
-        "r2": float(r2_score(y_true, y_pred)),
-    }
+    return evaluate_predictions(
+        df, fm.kpi, fm.horizon, lambda d: predict_with_model(fm, d),
+        test_start_month=test_start_month, test_end_month=test_end_month,
+        time_col=time_col, group_col=group_col,
+    )
 
 
 def get_top_features(fm: ForecastModel, top_n: int = 20) -> pd.DataFrame:
