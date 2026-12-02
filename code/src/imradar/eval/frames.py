@@ -11,8 +11,10 @@ from typing import Callable, Dict, Iterable, List, Optional
 import numpy as np
 import pandas as pd
 
+from imradar.config import RadarConfig
 from imradar.eval.metrics import metric_blocks, subset_masks
 from imradar.features.kpi import TARGET_COLS, inverse_target_col, transform_target_col
+from imradar.features.selection import non_feature_cols
 
 # target_frame이 붙이는 열. 예측기는 이 열을 피처로 쓰면 안 된다.
 HARNESS_COLS = ("label_month", "y_now", "y_true", "y_snaive", "y_now_raw", "y_true_raw", "cc_now", "cc_true")
@@ -109,11 +111,12 @@ def feature_columns(
     categorical_cols: Iterable[str] = (),
     time_col: str = "month",
     group_col: str = "segment_id",
+    cfg: Optional[RadarConfig] = None,
 ) -> List[str]:
-    """예측기가 피처로 쓸 수 있는 열: train_lgbm_forecast와 같은 규칙(숫자 열 + 범주 열, 학습 대상·월·식별 열 제외)에
-    하네스 열(HARNESS_COLS)을 더 뺀다."""
+    """예측기가 피처로 쓸 수 있는 열: train_lgbm_forecast와 같은 규칙(숫자 열 + 범주 열, 학습 대상과
+    features.selection.non_feature_cols 제외)에 하네스 열(HARNESS_COLS)을 더 뺀다."""
     cats = set(categorical_cols)
-    drop = {target_col, time_col, group_col, "first_month", *HARNESS_COLS}
+    drop = {target_col, time_col, group_col, *HARNESS_COLS} | non_feature_cols(cfg)
     return [
         c for c in frame.columns
         if c not in drop and (c in cats or pd.api.types.is_numeric_dtype(frame[c]))

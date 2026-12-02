@@ -21,6 +21,7 @@ from imradar.eval.backtest import (
 )
 from imradar.eval.baselines import Persistence, SeasonalNaive
 from imradar.eval.frames import Task, default_tasks, feature_columns, target_frame
+from imradar.features.version import FEATURE_VERSION, LEGACY_FEATURE_VERSION, FeatureVersionMismatch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "backtest_models.py"
 M = pd.Timestamp
@@ -205,6 +206,29 @@ def test_feature_columns_exclude_harness_target_and_ids(target_panel, cfg):
     assert set(cfg.segment_keys) <= set(cols) and "log1p_예금총잔액__lag1" in cols
 
 
+def test_feature_columns_match_training_feature_rule(target_panel):
+    """하네스 피처 규칙은 train_lgbm_forecast와 같다: 기준년월·발표 시차 외부지표의 같은 달 값은 빼고
+    그 lag와 is_observed는 남긴다."""
+    from imradar.config import RadarConfig
+    from imradar.models.forecast_lgbm import train_lgbm_forecast
+
+    cfg = RadarConfig(lgbm_n_estimators=5)
+    late = cfg.macro_late_cols[0]
+    months = target_panel["month"]
+    panel = target_panel.assign(**{
+        cfg.month_col: (months.dt.year * 100 + months.dt.month).astype("float64"),
+        "is_observed": (target_panel["customer_count"] > 0).astype("int8"),
+        late: months.dt.month.astype("float64"),
+        f"{late}__lag1": months.dt.month.astype("float64") - 1,
+    })
+    fm = train_lgbm_forecast(panel, "log1p_예금총잔액", horizon=1, categorical_cols=cfg.segment_keys, cfg=cfg,
+                             use_early_stopping=False)
+    cols = feature_columns(target_frame(panel, "log1p_예금총잔액", 1), "log1p_예금총잔액", cfg.segment_keys)
+    assert set(cols) == set(fm.feature_cols)
+    assert not {cfg.month_col, late} & set(cols)
+    assert {f"{late}__lag1", "is_observed"} <= set(cols)
+
+
 def test_learned_model_plugs_into_harness(target_panel, cfg):
     """학습 모델 후보 예: 로그 변화량(y_true - y_now)을 LightGBM으로 학습하고 y_now에 더해 되돌린다."""
 
@@ -238,7 +262,8 @@ def test_registry_forecaster_uses_trained_models_and_blocks_in_sample_windows(ta
     from imradar.models.forecast_lgbm import ForecastModel
 
     def fm(col, h):
-        return ForecastModel(kpi=col, horizon=h, feature_cols=[col], categorical_cols=[], model=_ColumnModel())
+        return ForecastModel(kpi=col, horizon=h, feature_cols=[col], categorical_cols=[], model=_ColumnModel(),
+                             feature_version=FEATURE_VERSION)
 
     registry = {
         ("예금총잔액", 1): {"type": "lgbm", "model": fm("log1p_예금총잔액", 1)},
@@ -256,6 +281,28 @@ def test_registry_forecaster_uses_trained_models_and_blocks_in_sample_windows(ta
     assert len(forecast_table(target_panel, [reg], tasks=tasks[1:], train_ends=["2023-04"]))
     with pytest.raises(KeyError):
         forecast_table(target_panel, [reg], tasks=[Task("순유입", "slog1p_순유입", 1)], train_ends=["2023-06"])
+
+
+def test_registry_forecaster_checks_feature_version_and_columns(target_panel):
+    """다른 피처 정의로 학습한 모델(예: v1 커밋 pkl을 v2 패널에)은 같은 열 이름이어도 값 정의가 달라 멈춘다."""
+    from imradar.models.forecast_lgbm import ForecastModel
+
+    task = [Task("예금총잔액", "log1p_예금총잔액", 1)]
+    old = ForecastModel(kpi="log1p_예금총잔액", horizon=1, feature_cols=["log1p_예금총잔액"], categorical_cols=[],
+                        model=_ColumnModel())
+    assert old.feature_version == LEGACY_FEATURE_VERSION != FEATURE_VERSION
+    with pytest.raises(FeatureVersionMismatch, match="피처 버전"):
+        RegistryForecaster("old", {("예금총잔액", 1): old})
+    # 패널이 같은 옛 버전이라고 밝히면 쓴다(커밋 패널·pkl 재현)
+    reg = RegistryForecaster("old", {("예금총잔액", 1): {"type": "lgbm", "model": old}},
+                             panel_version=LEGACY_FEATURE_VERSION)
+    assert len(forecast_table(target_panel, [reg], tasks=task, train_ends=["2023-06"]))
+    # 모델 피처 열이 평가 행에 없으면 KeyError 대신 열 이름을 알려 주고 멈춘다
+    missing = ForecastModel(kpi="log1p_예금총잔액", horizon=1, feature_cols=["없는열"], categorical_cols=[],
+                            model=_ColumnModel(), feature_version=FEATURE_VERSION)
+    with pytest.raises(FeatureVersionMismatch, match="없는열"):
+        forecast_table(target_panel, [RegistryForecaster("m", {("예금총잔액", 1): missing})], tasks=task,
+                       train_ends=["2023-06"])
 
 
 def _metric_rows(model_wapes, base_wapes):

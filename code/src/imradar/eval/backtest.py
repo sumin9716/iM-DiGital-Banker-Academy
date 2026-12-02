@@ -34,6 +34,7 @@ from imradar.eval.frames import (
 )
 from imradar.eval.metrics import BLOCK_KEYS, SUBSETS, forecast_metric_block, subset_masks
 from imradar.features.kpi import inverse_target_col
+from imradar.features.version import FEATURE_VERSION, check_model_feature_cols, check_model_feature_version
 
 __all__ = [
     "DEFAULT_TRAIN_ENDS", "DEFAULT_WINDOW", "DEFAULT_BASELINES", "HARNESS_COLS", "LABEL_COLS", "TABLE_COLS",
@@ -89,14 +90,20 @@ class RegistryForecaster:
 
     trained_through: 모델 학습 행의 마지막 원점월. 주면 학습 라벨(trained_through + h)이 평가 첫 원점월보다
     뒤인 창에서 멈춘다(표본 내 평가 방지). 모르면 None이고, 그때는 호출자가 학습 구간을 확인한다.
+    panel_version: 평가 패널 피처의 버전(기본 현재 FEATURE_VERSION). 모델 버전이 다르면 FeatureVersionMismatch.
+    v1 커밋 pkl을 v1 커밋 패널(메타 없음)로 재현할 때는 panel_feature_version(패널 경로)을 넘긴다.
     """
 
     output_scale = "target"
 
-    def __init__(self, name: str, registry: Dict, trained_through=None):
+    def __init__(self, name: str, registry: Dict, trained_through=None, panel_version: str = FEATURE_VERSION):
         self.name = name
         self.registry = registry
         self.trained_through = to_month(trained_through) if trained_through is not None else None
+        self.panel_version = panel_version
+        for (kpi, h), entry in registry.items():
+            model = entry["model"] if isinstance(entry, dict) else entry
+            check_model_feature_version(model, panel_version, label=f"{name} {kpi} h={h}")
 
     def fit(self, train: pd.DataFrame, task: Task) -> "RegistryForecaster":
         return self
@@ -117,6 +124,7 @@ class RegistryForecaster:
                     f"{self.name}: {task.kpi} h={task.horizon} 모델의 학습 라벨({label_max:%Y-%m})이 "
                     f"평가 원점월({first:%Y-%m})보다 뒤입니다(표본 내 평가)"
                 )
+        check_model_feature_cols(entry["model"], frame.columns, label=f"{self.name} {task.kpi} h={task.horizon}")
         return predict_model(entry, frame)
 
 
