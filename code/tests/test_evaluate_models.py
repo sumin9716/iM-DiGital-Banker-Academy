@@ -1,0 +1,69 @@
+"""evaluate_models.py: 패널 메타의 피처 버전과 모델의 피처 버전이 다르면 멈춘다."""
+
+import importlib.util
+import json
+import pickle
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from imradar.data.panel_store import BasePanel, panel_meta_path, save_feature_panel
+from imradar.data.preprocess import aggregate_to_segment_month, build_full_panel
+from imradar.models.forecast_lgbm import train_lgbm_forecast
+from imradar.pipelines.build_panel import build_feature_panel
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "evaluate_models.py"
+
+
+def _load_script():
+    spec = importlib.util.spec_from_file_location("evaluate_models_script", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture
+def panel_and_model(tmp_path, make_synth_raw, cfg):
+    res = build_full_panel(aggregate_to_segment_month(make_synth_raw(n_seg=4), cfg), cfg)
+    fp = build_feature_panel(BasePanel(res.panel, res.segment_meta, None), cfg, source="raw")
+    panel_path = save_feature_panel(fp.panel_fe, tmp_path / "segment_panel.parquet", meta={})
+    model_dir = tmp_path / "models"
+    model_dir.mkdir()
+    fm = train_lgbm_forecast(fp.panel_fe, kpi_col="log1p_예금총잔액", horizon=1, categorical_cols=cfg.segment_keys)
+    (model_dir / "lgbm_예금총잔액_h1.pkl").write_bytes(pickle.dumps(fm))
+    return panel_path, model_dir
+
+
+def _argv(panel_path, model_dir, out_csv):
+    return ["--panel_path", str(panel_path), "--model_dir", str(model_dir), "--out_csv", str(out_csv)]
+
+
+def test_evaluate_models_runs_when_versions_match(panel_and_model, tmp_path):
+    panel_path, model_dir = panel_and_model
+    out_csv = tmp_path / "eval.csv"
+    _load_script().main(_argv(panel_path, model_dir, out_csv))
+    df = pd.read_csv(out_csv)
+    assert df["kpi"].tolist() == ["예금총잔액"]
+    assert df["feature_version"].tolist() == ["v1"]
+
+
+@pytest.mark.parametrize("panel_version", ["v2", None])
+def test_evaluate_models_stops_on_feature_version_mismatch(panel_and_model, tmp_path, panel_version):
+    panel_path, model_dir = panel_and_model
+    meta_path = panel_meta_path(panel_path)
+    if panel_version is None:
+        # 메타가 없는 패널은 v1로 보므로 v2 모델과 맞지 않는다
+        meta_path.unlink()
+        path = model_dir / "lgbm_예금총잔액_h1.pkl"
+        fm = pickle.loads(path.read_bytes())
+        fm.feature_version = "v2"
+        path.write_bytes(pickle.dumps(fm))
+    else:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["feature_version"] = panel_version
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    out_csv = tmp_path / "eval.csv"
+    with pytest.raises(SystemExit, match="피처 버전"):
+        _load_script().main(_argv(panel_path, model_dir, out_csv))
+    assert not out_csv.exists()

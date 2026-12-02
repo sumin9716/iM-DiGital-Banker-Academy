@@ -12,7 +12,9 @@ SRC_ROOT = REPO_ROOT / "src"
 import sys
 sys.path.insert(0, str(SRC_ROOT))
 
+from imradar.data.panel_store import panel_feature_version
 from imradar.features.kpi import TARGET_COLS
+from imradar.features.version import FeatureVersionMismatch, check_model_feature_version, model_feature_version
 from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast
 from imradar.models.forecast_ensemble import EnsembleModel, evaluate_ensemble
 from imradar.utils import to_month_start
@@ -27,19 +29,21 @@ def _parse_horizon(name: str) -> int:
     return 1
 
 
-def main() -> None:
+def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Evaluate all saved models")
     parser.add_argument("--panel_path", default=str(REPO_ROOT / "outputs" / "segment_panel.parquet"))
     parser.add_argument("--model_dir", default=str(REPO_ROOT / "outputs" / "models"))
     parser.add_argument("--out_csv", default=str(REPO_ROOT / "outputs" / "model_evaluation.csv"))
     parser.add_argument("--test_start", default="202401")
     parser.add_argument("--test_end", default="202412")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     panel_path = Path(args.panel_path)
     if not panel_path.exists():
         raise FileNotFoundError(f"panel_path not found: {panel_path}")
     df = pd.read_parquet(panel_path) if panel_path.suffix == ".parquet" else pd.read_csv(panel_path)
+    # 패널은 저장된 피처를 그대로 쓰므로 모델의 피처 버전을 패널 메타(없으면 v1)와 비교한다
+    panel_version = panel_feature_version(panel_path)
 
     test_start = to_month_start(args.test_start) if args.test_start else None
     test_end = to_month_start(args.test_end) if args.test_end else None
@@ -52,6 +56,10 @@ def main() -> None:
 
         with open(path, "rb") as f:
             model = pickle.load(f)
+        try:
+            check_model_feature_version(model, panel_version, label=name)
+        except FeatureVersionMismatch as e:
+            raise SystemExit(f"[오류] {e} (패널: {panel_path})") from e
 
         if isinstance(model, EnsembleModel) or model_type == "ensemble":
             kpi_col = model.kpi
@@ -87,6 +95,7 @@ def main() -> None:
             "target_col": target_col,
             "horizon": horizon,
             "model_file": name,
+            "feature_version": model_feature_version(model),
         })
         rows.append(metrics)
 
