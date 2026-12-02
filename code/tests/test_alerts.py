@@ -193,6 +193,32 @@ def test_harness_forecast_table_maps_h1_rows_to_alert_input():
     assert out.iloc[0]["alert_type"] == "DROP" and out.iloc[0]["model"] == "persistence"
 
 
+def test_forecast_alert_table_maps_model_stage_out_of_sample_forecasts():
+    # 예측 단계의 표본 외 예측(forecasting.forecasts_for_month, FORECAST_COLS)을 경보 입력으로 바꾼다
+    from imradar.pipelines.alerting import forecast_alert_table, score_alerts_for_month
+    from imradar.pipelines.forecasting import baseline_entry, forecasts_for_month
+
+    prev = pd.Timestamp("2024-05-01")
+    panel = pd.DataFrame({
+        "segment_id": ["a", "a", "b", "b", "n", "n"], "month": [prev, M] * 3,
+        "pre_birth": [0, 0, 0, 0, 1, 0], "customer_count": [3, 3, 2, 0, 0, 1],
+        "예금총잔액": [500.0, 200.0, 300.0, 0.0, np.nan, 50.0],
+    })
+    panel["log1p_예금총잔액"] = np.log1p(panel["예금총잔액"])
+    reg = {("예금총잔액", 1): baseline_entry("naive", "예금총잔액", "log1p_예금총잔액", 1)}
+    fc = forecasts_for_month(panel, reg, M, kpis=["예금총잔액"])
+    t = forecast_alert_table(fc, panel, M).set_index("segment_id")
+    # 전월이 첫 관측 전인 n은 뺀다
+    assert sorted(t.index) == ["a", "b"]
+    assert t.loc["a", "y_prev"] == 500.0 and t.loc["a", "y_true"] == 200.0
+    assert t.loc["a", "y_pred"] == pytest.approx(500.0) and t.loc["a", "model"] == "naive"
+    out = score_alerts_for_month(t.reset_index(), panel, M)
+    assert out.set_index("segment_id").loc["a", "alert_type"] == "DROP"
+    # 다른 대상 월이나 h > 1 행은 쓰지 않는다
+    assert forecast_alert_table(fc, panel, prev).empty
+    assert forecast_alert_table(fc.assign(horizon=2), panel, M).empty
+
+
 def test_registry_forecast_table_skips_origins_before_first_observation():
     # 전월이 첫 관측 전(pre_birth, KPI·피처 결측)이면 그 행으로 낸 예측은 표본 외 예측이 아니다.
     # 하네스(eval.frames.target_frame)처럼 예측 테이블에서 뺀다

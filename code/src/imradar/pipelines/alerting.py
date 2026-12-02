@@ -1,7 +1,8 @@
 """경보 단계: 한 달의 잔차 경보, 워치리스트, 경보 세그먼트의 설명.
 
 경보 입력은 대상 월 M의 예측 테이블(residual_alerts.ALERT_INPUT_COLS)이다. 예측을 고르고 만드는 것은
-예측 단계 몫이고, 여기의 registry_forecast_table은 레지스트리 1개월 모델로 그 테이블을 만드는 기본 생산자다.
+예측 단계 몫(forecasting.forecasts_for_month)이고, forecast_alert_table이 그 출력을 경보 입력으로 바꾼다.
+registry_forecast_table은 레지스트리로 두 단계를 잇는 운영 생산자다.
 백테스트에서는 harness_forecast_table로 롤링 원점 예측 테이블(imradar.eval.backtest)을 같은 형식으로 바꾼다.
 """
 
@@ -43,6 +44,34 @@ def predict_for_month(
     return forecasting.predict_for_month(panel_fe, registry, kpi, month, horizon)
 
 
+def forecast_alert_table(forecasts: pd.DataFrame, panel_fe: pd.DataFrame, month: pd.Timestamp) -> pd.DataFrame:
+    """예측 단계의 표본 외 예측(forecasting.FORECAST_COLS, forecasts_for_month 출력)의 대상 월 h=1 행을
+    경보 입력 테이블(ALERT_INPUT_COLS + model)로 바꾼다.
+
+    y_prev·y_true는 패널의 month - 1·month 실적, model은 model_type. 전월 행이 없거나 첫 관측 전(pre_birth)인
+    세그먼트는 표본 외 예측이 없으므로 뺀다(하네스 target_frame과 같음).
+    """
+    month = pd.Timestamp(month)
+    cols = [*ALERT_INPUT_COLS, "model"]
+    f = forecasts[(pd.to_datetime(forecasts["target_month"]) == month) & (forecasts["horizon"] == 1)]
+    if f.empty:
+        return pd.DataFrame(columns=cols)
+    cur = panel_fe[panel_fe["month"] == month]
+    prev = panel_fe[panel_fe["month"] == month_add(month, -1)]
+    if "pre_birth" in prev.columns:
+        prev = prev[pd.to_numeric(prev["pre_birth"], errors="coerce").fillna(0).to_numpy() == 0]
+    frames = []
+    for kpi, g in f.groupby("kpi", sort=False):
+        t = cur[["segment_id", kpi]].rename(columns={kpi: "y_true"})
+        t = t.merge(prev[["segment_id", kpi]].rename(columns={kpi: "y_prev"}), on="segment_id", how="inner")
+        t = t.merge(g[["segment_id", "pred", "model_type"]].rename(columns={"pred": "y_pred", "model_type": "model"}),
+                    on="segment_id", how="left")
+        t["month"] = month
+        t["kpi"] = kpi
+        frames.append(t[cols])
+    return pd.concat(frames, ignore_index=True)
+
+
 def registry_forecast_table(
     panel_fe: pd.DataFrame,
     registry: ModelRegistry,
@@ -50,35 +79,15 @@ def registry_forecast_table(
     month: pd.Timestamp,
     kpis: Iterable[str] = ALERT_KPIS,
 ) -> pd.DataFrame:
-    """레지스트리의 1개월 모델(month - 1 행에 적용)로 대상 월 예측 테이블(ALERT_INPUT_COLS + model)을 만든다.
+    """레지스트리의 1개월 항목으로 대상 월 예측 테이블(ALERT_INPUT_COLS + model)을 만든다.
 
-    model 열은 forecasting.model_label(naive, seasonal_naive, lgbm_<모드>)이다. 모델이 없는 KPI는 빠진다.
-    예측은 forecasting.predict_for_month를 거치므로 계절 나이브는 패널에서 1년 전 값을 찾고, 대상 월 라벨을
-    학습한 모델이면 ValueError다(운영에서는 TrainResult.asof를 넘긴다).
-    전월 행이 없거나 첫 관측 전(pre_birth)인 세그먼트는 표본 외 예측이 없으므로 뺀다(하네스 target_frame과 같음).
+    forecasting.forecasts_for_month(표본 외 예측) → forecast_alert_table. 계절 나이브는 패널에서 1년 전 값을
+    찾고, 대상 월 라벨을 학습한 모델이면 ValueError다(운영에서는 TrainResult.asof를 넘긴다).
+    model 열은 forecasting.model_label(naive, seasonal_naive, lgbm_<모드>)이고 모델이 없는 KPI는 빠진다.
     """
-    month = pd.Timestamp(month)
-    cur = panel_fe[panel_fe["month"] == month]
-    prev = panel_fe[panel_fe["month"] == month_add(month, -1)]
-    if "pre_birth" in prev.columns:
-        prev = prev[pd.to_numeric(prev["pre_birth"], errors="coerce").fillna(0).to_numpy() == 0]
-    frames = []
-    for kpi in kpis:
-        if kpi not in model_targets:
-            continue
-        pred_df = predict_for_month(panel_fe, registry, kpi, month)
-        if pred_df is None:
-            continue
-        t = cur[["segment_id", kpi]].rename(columns={kpi: "y_true"})
-        t = t.merge(prev[["segment_id", kpi]].rename(columns={kpi: "y_prev"}), on="segment_id", how="inner")
-        t = t.merge(pred_df.drop(columns="month").rename(columns={f"pred_{kpi}": "y_pred"}), on="segment_id", how="left")
-        t["month"] = month
-        t["kpi"] = kpi
-        t["model"] = forecasting.model_label(registry[(kpi, 1)])
-        frames.append(t[[*ALERT_INPUT_COLS, "model"]])
-    if not frames:
-        return pd.DataFrame(columns=[*ALERT_INPUT_COLS, "model"])
-    return pd.concat(frames, ignore_index=True)
+    kpis = [k for k in kpis if k in model_targets]
+    fc = forecasting.forecasts_for_month(panel_fe, registry, month, kpis=kpis, horizon=1)
+    return forecast_alert_table(fc, panel_fe, month)
 
 
 def harness_forecast_table(table: pd.DataFrame, month: Optional[pd.Timestamp] = None) -> pd.DataFrame:
