@@ -14,6 +14,7 @@ train_end_month = T이면 원점월 <= T이고 라벨 월(t+h) <= T + 1개월인
 
 from __future__ import annotations
 
+import os
 import pickle
 from dataclasses import dataclass
 from pathlib import Path
@@ -110,6 +111,14 @@ def reconstruct_target(mode: str, target_col: str, out, y_now_t) -> np.ndarray:
     raise ValueError(f"알 수 없는 target_mode: {mode}")
 
 
+def lgbm_n_jobs(cfg: RadarConfig) -> int:
+    """LightGBM 스레드 수. sklearn API의 n_jobs=None/-1은 OMP_NUM_THREADS를 무시하므로 환경변수를 직접 읽는다."""
+    if cfg.lgbm_n_jobs is not None:
+        return int(cfg.lgbm_n_jobs)
+    env = os.environ.get("OMP_NUM_THREADS", "")
+    return int(env) if env.isdigit() and int(env) > 0 else -1
+
+
 def _lgbm_params(cfg: RadarConfig, mode: str, n_estimators: int, verbose: bool) -> dict:
     params = {
         "n_estimators": int(n_estimators),
@@ -121,7 +130,7 @@ def _lgbm_params(cfg: RadarConfig, mode: str, n_estimators: int, verbose: bool) 
         "reg_alpha": cfg.lgbm_reg_alpha,
         "reg_lambda": cfg.lgbm_reg_lambda,
         "random_state": cfg.lgbm_random_state,
-        "n_jobs": cfg.lgbm_n_jobs,
+        "n_jobs": lgbm_n_jobs(cfg),
         "verbosity": 1 if verbose else -1,
     }
     if mode == "delta_raw_l1":

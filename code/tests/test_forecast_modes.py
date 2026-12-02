@@ -191,3 +191,12 @@ def test_committed_v1_pickle_loads_and_predicts():
     for c in fm.categorical_cols:
         X[c] = X[c].astype("category")
     np.testing.assert_allclose(predict_with_model(fm, rows), fm.model.predict(X))
+
+
+def test_lgbm_threads_follow_config_then_omp_env(monkeypatch):
+    # sklearn API의 n_jobs=-1/None은 OMP_NUM_THREADS를 무시해 모든 코어를 쓴다
+    monkeypatch.setenv("OMP_NUM_THREADS", "2")
+    assert fl.lgbm_n_jobs(RadarConfig()) == 2
+    assert fl.lgbm_n_jobs(RadarConfig(lgbm_n_jobs=1)) == 1
+    monkeypatch.delenv("OMP_NUM_THREADS")
+    assert fl.lgbm_n_jobs(RadarConfig()) == -1

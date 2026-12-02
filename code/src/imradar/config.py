@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -98,7 +98,7 @@ class RadarConfig:
     lgbm_reg_alpha: float = 0.1  # L1 regularization
     lgbm_reg_lambda: float = 0.1  # L2 regularization
     lgbm_max_depth: int = -1  # -1 means no limit
-    lgbm_n_jobs: int = -1  # -1이면 OpenMP 기본(OMP_NUM_THREADS)
+    lgbm_n_jobs: Optional[int] = None  # None이면 OMP_NUM_THREADS, 그것도 없으면 모든 코어
     # 트리 수 선택: 학습 구간 마지막 lgbm_val_months개 원점월을 검증으로 두고 원 척도 WAPE가 가장 낮은 체크포인트
     lgbm_val_months: int = 3
     lgbm_tree_checkpoints: Tuple[int, ...] = (50, 100, 200, 300, 400, 600, 800)
