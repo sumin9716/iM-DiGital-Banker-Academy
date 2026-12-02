@@ -125,9 +125,11 @@ class RunManifest:
         """out_dir 안의 경로는 상대 경로(구분자 '/')로, 밖이면 절대 경로로."""
         ap = os.path.abspath(path)
         root = os.path.abspath(self.out_dir)
-        if os.path.commonpath([ap, root]) == root:
-            return os.path.relpath(ap, root).replace(os.sep, "/")
-        return ap
+        try:
+            inside = os.path.commonpath([ap, root]) == root
+        except ValueError:  # 다른 드라이브
+            inside = False
+        return os.path.relpath(ap, root).replace(os.sep, "/") if inside else ap
 
     def set_input(self, mode: str, path: str, **extra: Any) -> None:
         info: Dict[str, Any] = {"mode": mode, "path": os.path.abspath(path)}
@@ -172,8 +174,12 @@ class RunManifest:
 
     # 마무리
     def stale_outputs(self) -> List[str]:
-        """out_dir에 있지만 이번 실행이 만들지 않은 run_mvp 산출물."""
+        """out_dir에 있지만 이번 실행이 만들지 않은 run_mvp 산출물(이번 실행의 입력 파일과 그 메타는 제외)."""
         generated = set(self.data["outputs"])
+        input_path = self.data["input"].get("path")
+        if input_path:
+            generated.add(self.rel(input_path))
+            generated.add(self.rel(os.path.splitext(input_path)[0] + ".meta.json"))
         stale = []
         root = os.path.abspath(self.out_dir)
         for pattern in KNOWN_OUTPUTS:

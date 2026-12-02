@@ -116,6 +116,9 @@ def test_panel_mode_does_not_overwrite_input_panel(raw_plain_run, tmp_path):
     m = _manifest(work)
     assert m["panel"]["saved"] is False
     assert any("덮어쓰지" in n for n in m["notes"])
+    # 입력 패널과 그 메타는 이전 산출물이 아니라 이번 실행의 입력이다
+    assert "segment_panel.parquet" not in m["stale_outputs"]
+    assert "segment_panel.meta.json" not in m["stale_outputs"]
 
 
 def test_stale_outputs_are_reported_and_not_read(raw_plain_run, tmp_path):
