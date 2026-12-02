@@ -114,8 +114,33 @@ def test_evaluate_models_adds_baseline_rows_from_selection(panel_and_model, tmp_
     df = pd.read_csv(out_csv).set_index(["kpi", "horizon"])
     assert sorted(df.index) == [("순유입", 1), ("예금총잔액", 1), ("예금총잔액", 2)]
     assert df.loc[("예금총잔액", 1), "model_type"] == "lgbm_level_log"
+    assert not df.index.duplicated().any()
     naive, snaive = df.loc[("예금총잔액", 2)], df.loc[("순유입", 1)]
     assert naive["model_type"] == "naive" and pd.isna(naive["model_file"])
     assert naive["wape"] == pytest.approx(naive["wape_naive"]) and naive["r2"] == pytest.approx(naive["r2_naive"])
     assert snaive["model_type"] == "seasonal_naive" and snaive["target_col"] == "slog1p_순유입"
     assert snaive["wape"] == pytest.approx(snaive["wape_snaive"])
+
+
+def test_evaluate_models_skips_eval_pickles_the_selection_does_not_use(panel_and_model, tmp_path):
+    """선택표가 기준선으로 바꾼 KPI × h의 예전 eval pkl은 평가하지 않는다(같은 KPI × h 행이 둘 생기지 않게).
+    선택표와 학습 대상 모드가 다른 pkl은 다른 선택으로 만든 모델이므로 멈춘다."""
+    from imradar.models.selection import fixed_selection
+
+    panel_path, model_dir = panel_and_model
+    (model_dir / "eval").mkdir()
+    pkl = (model_dir / "lgbm_예금총잔액_h1.pkl").read_bytes()
+    (model_dir / "lgbm_예금총잔액_h1.pkl").unlink()
+    (model_dir / "eval" / "lgbm_예금총잔액_h1.pkl").write_bytes(pkl)
+    sel_path = model_dir / "model_registry.json"
+    sel_path.write_text(json.dumps(fixed_selection({("예금총잔액", 1): "persistence"}), ensure_ascii=False),
+                        encoding="utf-8")
+    out_csv = tmp_path / "eval.csv"
+    _load_script().main(_argv(panel_path, model_dir, out_csv))
+    df = pd.read_csv(out_csv)
+    assert df[["kpi", "horizon", "model_type"]].values.tolist() == [["예금총잔액", 1, "naive"]]
+
+    sel_path.write_text(json.dumps(fixed_selection({("예금총잔액", 1): "lgbm_delta_log"}), ensure_ascii=False),
+                        encoding="utf-8")
+    with pytest.raises(SystemExit, match="학습 대상 모드"):
+        _load_script().main(_argv(panel_path, model_dir, out_csv))

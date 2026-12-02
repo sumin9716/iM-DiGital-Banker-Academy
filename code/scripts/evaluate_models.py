@@ -71,6 +71,7 @@ def main(argv=None) -> None:
     model_dir = Path(args.model_dir)
     if (model_dir / "eval").is_dir():
         model_dir = model_dir / "eval"
+    selection = load_model_registry(selection_path) if selection_path.exists() else None
     rows = []
     for path in sorted(model_dir.glob("*.pkl")):
         name = path.name
@@ -80,25 +81,35 @@ def main(argv=None) -> None:
         if not isinstance(model, ForecastModel):
             # LightGBM 예측 모델이 아닌 pkl은 건너뛴다
             continue
+        fm: ForecastModel = model
+        target_col = fm.kpi
+        kpi = TARGET_TO_KPI.get(target_col, target_col)
+        mode = getattr(fm, "target_mode", "level_log") or "level_log"
+        if selection is not None:
+            # 선택표가 기준선으로 고른 KPI × h의 pkl은 예전 실행이 남긴 것이다(기준선 행은 아래에서 낸다)
+            entry = selection.get((kpi, horizon))
+            if entry is None or entry["type"] != "lgbm":
+                print(f"선택표에서 학습 모델이 아니라 건너뜀: {name}")
+                continue
+            if entry["target_mode"] != mode:
+                raise SystemExit(
+                    f"[오류] {name}: 학습 대상 모드 {mode}이 선택표({entry['target_mode']}, {selection_path})와 다릅니다"
+                )
         try:
             check_model_feature_version(model, panel_version, label=name)
             check_model_feature_cols(model, df.columns, label=name)
         except FeatureVersionMismatch as e:
             raise SystemExit(f"[오류] {e} (패널: {panel_path})") from e
 
-        fm: ForecastModel = model
         metrics = evaluate_forecast(
             df,
             fm,
             test_start_month=test_start,
             test_end_month=test_end,
         )
-        target_col = fm.kpi
-        kpi = TARGET_TO_KPI.get(target_col, target_col)
-        model_type = f"lgbm_{getattr(fm, 'target_mode', 'level_log') or 'level_log'}"
 
         metrics.update({
-            "model_type": model_type,
+            "model_type": f"lgbm_{mode}",
             "kpi": kpi,
             "target_col": target_col,
             "horizon": horizon,
@@ -108,8 +119,8 @@ def main(argv=None) -> None:
         rows.append(metrics)
 
     # 선택표에서 기준선으로 고른 KPI × h는 pkl이 없으므로 같은 평가 행에서 기준선 지표를 낸다
-    if selection_path.exists():
-        for (kpi, horizon), entry in load_model_registry(selection_path).items():
+    if selection is not None:
+        for (kpi, horizon), entry in selection.items():
             col = BASELINE_COLUMNS.get(entry["type"])
             target_col = entry.get("target_col") or TARGET_COLS.get(kpi)
             if col is None or target_col not in df.columns:
