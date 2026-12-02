@@ -113,6 +113,17 @@ def test_lag_is_used_only_in_rationale():
     assert "DEPOSIT_DEFENSE" not in flat
 
 
+def test_rationale_shows_capped_change_as_over_cap_not_exact():
+    # 변화율 계산 상한(500%)에 닿은 값을 '+500.0%'처럼 정확한 값으로 쓰지 않는다
+    acts = _by_type(generate_enhanced_actions(_row(예금총잔액=1000.0, 예금총잔액_lag1=50.0), {"예금총잔액": 900.0}, top_k=20))
+    r = acts["DEPOSIT_DEFENSE"].rationale
+    assert "전월 대비 +500% 초과" in r and "500.0%" not in r
+    r = _by_type(generate_enhanced_actions(_row(예금총잔액=10.0), {"예금총잔액": 400.0}, top_k=20))["DEPOSIT_GROWTH"].rationale
+    assert "예금 500% 초과 증가 예측" in r and "500.0%" not in r
+    r = _by_type(generate_enhanced_actions(_row(대출총잔액=2.0), {"대출총잔액": 50.0}, top_k=20))["LOAN_EXPANSION"].rationale
+    assert "대출 500% 초과 증가 예측" in r
+
+
 def test_alerts_only_flag_matching_kpi_and_never_change_scores():
     row = _row(예금총잔액=1000.0, 카드총사용=10.0)
     preds = {"예금총잔액": 900.0, "카드총사용": 5.0}

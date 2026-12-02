@@ -46,6 +46,7 @@ ACTION_COLS = [
     "score", "urgency", "category", "alert_flag",
 ]
 TOP_BASE_COLS = ["month", "segment_id", "action_type", "title", "rationale", "score"]
+PCT_CAP = 5.0  # 변화율 계산 상한(±500%)
 
 
 @dataclass
@@ -68,11 +69,19 @@ def _num(val) -> Optional[float]:
     return None if not np.isfinite(v) else v
 
 
-def pct_change(cur: Optional[float], future: Optional[float], min_base: float = 1.0, cap: float = 5.0) -> Optional[float]:
+def pct_change(cur: Optional[float], future: Optional[float], min_base: float = 1.0, cap: float = PCT_CAP) -> Optional[float]:
     """(future - cur) / max(|cur|, min_base), ±cap에서 자름. 한쪽이 없으면 None."""
     if cur is None or future is None:
         return None
     return float(np.clip((future - cur) / max(abs(cur), min_base), -cap, cap))
+
+
+def pct_text(p: float, signed: bool = False, cap: float = PCT_CAP) -> str:
+    """사유 문구의 변화율. 계산 상한(cap)에 닿은 값은 그 값으로 쓰지 않고 '500% 초과'로 쓴다."""
+    sign = ("+" if p > 0 else "-") if signed else ""
+    if abs(p) >= cap:
+        return f"{sign}{cap:.0%} 초과"
+    return f"{p:+.1%}" if signed else f"{abs(p):.1%}"
 
 
 def priority_score(directional_pct: float, amount: float, weight: float = 1.0, pct_cap: float = 1.0) -> float:
@@ -166,16 +175,16 @@ def generate_enhanced_actions(
         """트리거용 변화율(KPI 실질성 하한 적용)."""
         return pct_change(cur, pred[kpi], min_base=_min_base(kpi, cfg))
 
-    def shown(kpi: str, cur: float) -> float:
-        """문구용 실제 변화율(하한 없음). 크기는 트리거용 이상이다."""
-        return abs(pct_change(cur, pred[kpi]))
+    def shown(kpi: str, cur: float) -> str:
+        """문구용 실제 변화율 크기(하한 없음, 트리거용 이상)."""
+        return pct_text(pct_change(cur, pred[kpi]))
 
     def static_score(base_amount: float) -> float:
         return priority_score(cfg.nba_static_pct, cfg.nba_static_pct * abs(base_amount), w)
 
     lag_dep = _num(row.get(f"{DEPOSIT}_lag1"))
     lag_dep_pct = pct_change(lag_dep, dep)
-    lag_text = f", 전월 대비 {lag_dep_pct:+.1%}" if lag_dep_pct is not None else ""
+    lag_text = f", 전월 대비 {pct_text(lag_dep_pct, signed=True)}" if lag_dep_pct is not None else ""
 
     cands: List[EnhancedAction] = []
 
@@ -195,17 +204,17 @@ def generate_enhanced_actions(
         score = priority_score(-p_dep, drop, w)
         if net < 0:
             add("CHURN_PREVENTION", "⚠️ 이탈 방지 필요",
-                f"예금 {shown(DEPOSIT, dep):.1%} 감소 예측(▼{format_amount(drop)}) + 순유출 {format_amount(-net)}{lag_text}"
+                f"예금 {shown(DEPOSIT, dep)} 감소 예측(▼{format_amount(drop)}) + 순유출 {format_amount(-net)}{lag_text}"
                 f" → {region} 지점 RM 접촉 및 리텐션 프로그램 적용",
                 f"예금 감소 예측 | 순유출 {format_amount(-net)}", score, "HIGH", "RETENTION")
         else:
             add("DEPOSIT_DEFENSE", "🛡️ 예금 유출 방어",
-                f"예금 {shown(DEPOSIT, dep):.1%} 감소 예측(▼{format_amount(drop)}){lag_text} → 금리 우대 및 특별 혜택 제안",
+                f"예금 {shown(DEPOSIT, dep)} 감소 예측(▼{format_amount(drop)}){lag_text} → 금리 우대 및 특별 혜택 제안",
                 f"예금 감소 예측 | 유출 규모 약 {format_amount(drop)}", score, "HIGH", "RETENTION")
     elif p_dep is not None and p_dep > cfg.nba_growth_pct:
         gain = pred[DEPOSIT] - dep
         add("DEPOSIT_GROWTH", f"💰 예금 유치 강화 ({tier} 우대)",
-            f"예금 {shown(DEPOSIT, dep):.1%} 증가 예측(▲{format_amount(gain)}){lag_text} → {industry} 특화 우대금리 상품 제안",
+            f"예금 {shown(DEPOSIT, dep)} 증가 예측(▲{format_amount(gain)}){lag_text} → {industry} 특화 우대금리 상품 제안",
             f"예금 증가 예측 | +{format_amount(gain)}", priority_score(p_dep, gain, w),
             "HIGH" if p_dep >= 0.1 else "MEDIUM", "GROWTH")
 
@@ -215,12 +224,12 @@ def generate_enhanced_actions(
         gain = pred[LOAN] - loan
         if p_loan > cfg.nba_credit_loan_growth_pct and net < 0:
             add("CREDIT_RISK", "⚠️ 신용 리스크 점검",
-                f"대출 {p_loan:.1%} 증가 예측(▲{format_amount(gain)}) + 순유출 {format_amount(-net)}"
+                f"대출 {pct_text(p_loan)} 증가 예측(▲{format_amount(gain)}) + 순유출 {format_amount(-net)}"
                 " → 상환 능력 점검 및 리스크 관리 강화",
                 "대출 급증 예측 | 순유출 | 상환 부담 우려", priority_score(p_loan, gain, w), "HIGH", "RISK_MGMT")
         elif p_loan > cfg.nba_loan_growth_pct:
             add("LOAN_EXPANSION", "📈 여신 수요 선점",
-                f"대출 {p_loan:.1%} 증가 예측(▲{format_amount(gain)}) → {industry} 업종 특화 대출상품 선제 안내",
+                f"대출 {pct_text(p_loan)} 증가 예측(▲{format_amount(gain)}) → {industry} 업종 특화 대출상품 선제 안내",
                 f"대출 수요 증가 예측 | +{format_amount(gain)}", priority_score(p_loan, gain, w), "MEDIUM", "GROWTH")
 
     # 3. 카드: 사용 감소 예측
@@ -228,7 +237,7 @@ def generate_enhanced_actions(
     if card > 0 and p_card is not None and p_card < -cfg.nba_card_drop_pct:
         drop = card - pred[CARD]
         add("CARD_DROP", "📉 법인카드 활성화 필요",
-            f"법인카드 사용 {-p_card:.1%} 감소 예측(▼{format_amount(drop)}) → 결제처 확대/캐시백 혜택 제안",
+            f"법인카드 사용 {pct_text(p_card)} 감소 예측(▼{format_amount(drop)}) → 결제처 확대/캐시백 혜택 제안",
             f"카드 사용 감소 예측 | -{format_amount(drop)}", priority_score(-p_card, drop, w), "MEDIUM", "RETENTION")
 
     # 4. 순유입 증가 예측 → 잉여자금 활용
@@ -236,7 +245,7 @@ def generate_enhanced_actions(
     if net > 0 and p_net is not None and p_net > cfg.nba_growth_pct:
         gain = pred[NET] - net
         add("GROWTH_OPPORTUNITY", "📈 성장 기회 포착",
-            f"순유입 {format_amount(net)}, 다음 달 {shown(NET, net):.1%} 증가 예측 → 잉여자금 활용 투자상품 제안",
+            f"순유입 {format_amount(net)}, 다음 달 {shown(NET, net)} 증가 예측 → 잉여자금 활용 투자상품 제안",
             f"순유입 증가 예측 | +{format_amount(gain)}", priority_score(p_net, gain, w), "MEDIUM", "GROWTH")
 
     # 5. FX: FX총액 단위와 레짐 연결을 확인하기 전까지 끔
@@ -245,7 +254,7 @@ def generate_enhanced_actions(
         if p_fx is not None and p_fx > cfg.nba_loan_growth_pct:
             gain = pred[FX] - fx
             add("FX_EXPANSION", "💱 FX 거래 확대",
-                f"외환거래 {p_fx:.1%} 증가 예측(▲{format_amount(gain)}) → 환전우대 및 무역금융 확대 제안",
+                f"외환거래 {pct_text(p_fx)} 증가 예측(▲{format_amount(gain)}) → 환전우대 및 무역금융 확대 제안",
                 f"FX 증가 예측 | +{format_amount(gain)}", priority_score(p_fx, gain, w), "MEDIUM", "GROWTH")
         if "HighVol" in str(fx_regime):
             add("FX_RISK", "⚡ 환리스크 관리",
