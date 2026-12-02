@@ -103,12 +103,19 @@ class RadarConfig:
     lgbm_val_months: int = 3
     lgbm_tree_checkpoints: Tuple[int, ...] = (50, 100, 200, 300, 400, 600, 800)
 
-    # Alert Thresholds
-    alert_down_threshold_pct: float = -0.20
-    alert_up_threshold_pct: float = 0.20
-    alert_severity_critical: float = 0.50
-    alert_severity_high: float = 0.30
-    alert_severity_medium: float = 0.20
+    # 경보(models.residual_alerts). 금액 단위 백만원
+    # 실질성 하한: max(예측, 전월, 당월)이 이 값 이상인 행만 경보. log 비율의 오프셋 c로도 쓴다
+    alert_min_scale: Dict[str, float] = field(default_factory=lambda: {
+        "예금총잔액": 100.0, "대출총잔액": 100.0, "카드총사용": 10.0, "디지털거래금액": 100.0,
+    })
+    alert_default_min_scale: float = 100.0
+    # 탐지 임계 (하락, 상승) = 실적/예측 - 1. log 비율로는 log1p(값)
+    alert_thresholds: Dict[str, Tuple[float, float]] = field(default_factory=lambda: {
+        "예금총잔액": (-0.15, 0.30), "대출총잔액": (-0.20, 0.40), "카드총사용": (-0.25, 0.50), "디지털거래금액": (-0.20, 0.40),
+    })
+    alert_default_threshold: Tuple[float, float] = (-0.20, 0.40)
+    # 심각도: 탐지 임계를 넘으면 LOW, |log 비율|이 log(배수) 이상이면 MEDIUM/HIGH/CRITICAL(하락은 1/배수)
+    alert_severity_ratios: Tuple[float, float, float] = (1.5, 2.0, 3.0)
 
     # Recommendation Thresholds
     # 한도소진율 임계(정의 확인 필요, features/kpi.py 참고)
@@ -117,6 +124,9 @@ class RadarConfig:
     enhanced_liquidity_util_outflow_threshold: float = 0.40  # enhanced: 순유출이면 이 값 이상에서 발동
     liquidity_critical_util_threshold: float = 0.80  # enhanced: 긴급도 CRITICAL
     digital_onboard_threshold: float = 0.40
+    # FX 레이더(models.fx_regime): 점수 대상 최소 FX 금액(백만원)과 우선순위 등급 비율(A, B, C, D)
+    fx_min_amount: float = 1.0
+    fx_grade_shares: Tuple[float, float, float, float] = (0.2, 0.3, 0.3, 0.2)
     auto_transfer_threshold: float = 0.15
 
     # Feature Engineering

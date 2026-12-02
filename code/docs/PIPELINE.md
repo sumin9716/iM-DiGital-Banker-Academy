@@ -20,11 +20,11 @@
 | 4~5 KPI·피처 | `build_panel.build_feature_panel(base, cfg, source)` | `BasePanel` | `FeaturePanel` |
 | 6 학습·로드 | `forecasting.train_models(panel_fe, model_targets, cfg, selection=, save_dir=, load_dir=, skip_train=, alert_month=, ...)` | `panel_fe`, 모델 선택표 | `TrainResult(eval, asof, prod, metrics, ...)` |
 | 7 예측 | `forecasting.predict_next(panel_fe, tr.prod, model_targets, cfg, base_month=)` | 패널 마지막 달 관측 세그먼트 행 | `forecasts`(긴 형식) → `forecasting.forecasts_wide` |
-| 경보 | `alerting.score_alerts_for_month(panel_fe, tr.asof, model_targets, month)` | 월 m 실적, m-1 행의 1개월 표본 외 예측 | `alerts` |
+| 경보 | `alerting.registry_forecast_table(panel_fe, tr.asof, model_targets, month)` → `alerting.score_alerts_for_month(alert_fc, panel_fe, month, cfg)` | 대상 월 예측 테이블(아래 '경보 입력'. m-1 행의 1개월 표본 외 예측) | `alerts` |
 | 워치리스트 | `alerting.build_watchlist_for_month(alerts, segment_meta, top_n)` | `alerts` | `watchlist` |
-| 설명 | `alerting.build_drivers(alerts, watchlist, panel_fe, tr.asof, model_targets, month)` | m-1 행 | `drivers` |
+| 설명 | `alerting.build_drivers(watchlist, panel_fe, tr.asof, model_targets, month)` → `alerting.attach_drivers(watchlist, drivers)` | 워치리스트 행, m-1 행 | `drivers`, `watchlist.driver_summary` |
 | 추천 | `actions.next_month_preds` → `recommend_rule_actions`, `recommend_enhanced`, `enrich_with_similarity` | `forecasts_wide`, `alerts` | `actions` 등 |
-| FX | `fx.build_fx(panel_fe, external_dir)` | 일별 환율 파일, 없으면 패널 `usd_krw_*` | `FxResult(regime, scores, summary)` |
+| FX | `fx.build_fx(panel_fe, external_dir, as_of=month)` | 일별 환율 파일, 없으면 패널 `usd_krw_*`(기준월까지) | `FxResult(regime, scores, summary)` |
 | 8 출력 | `render.render_outputs(RenderInputs, out_dir, manifest)` | 위 결과(메모리) | 대시보드 00~03·05, PDF |
 
 예측 한 번은 `forecasting.predict_model(entry, df, panel=)`(학습 대상 척도. 계절 나이브는 1년 전 값을 `panel`에서 찾음)입니다. 경보 단계가 쓰는 대상 월 m의 표본 외 예측은 `forecasting.forecasts_for_month(panel_fe, tr.asof, m, kpis=, horizon=1)`(아래 `forecasts`와 같은 긴 형식 열, `base_month` = m − h, 세그먼트는 m − h 패널 행 전부)이고, KPI 하나는 `forecasting.predict_for_month(panel_fe, registry, kpi, m, horizon)`(열 `segment_id`, `month`, `pred_{kpi}`. `alerting.predict_for_month`는 이 함수를 부름)입니다. m − h 행에 항목을 적용하며 기준선이면 지속성 y(m−h), 계절 나이브 y(m−12)입니다. 학습 모델의 `label_end`가 m 이후면(예: `tr.prod`를 넘김) 표본 외가 아니므로 `ValueError`로 멈춥니다(`forecasting.check_out_of_sample`. `label_end`가 없는 옛 pkl은 검사하지 않음). 예측 평가와 롤링 원점 백테스트는 아래 '평가와 백테스트'의 `imradar.eval`을 씁니다.
@@ -61,15 +61,22 @@
 
 **`forecasts`** (`forecasts/segment_forecasts_next.csv`, `MvpResult.forecasts`) — 긴 형식 `forecasting.FORECAST_COLS`: `segment_id`, `base_month`(예측 기준월 = 패널 마지막 달), `target_month`(= base_month + horizon), `horizon`(1~3), `kpi`, `pred`(원 단위, 백만원), `model_type`(`naive`, `seasonal_naive`, `lgbm_level_log`, `lgbm_delta_log`, `lgbm_delta_raw_l1`). 기준월에 관측된(고객 > 0) 세그먼트만 담습니다(`features.eligibility.restrict_to_observed`). 예측은 모델 출력을 원 척도로 되돌린 값 그대로이고 사후 보정은 없습니다. 추천·대시보드 입력은 `forecasting.forecasts_wide(forecasts)`(`segment_id`, `pred_month`, KPI 열. `MvpResult.forecasts_wide`)입니다.
 
-**`alerts`** — `score_residual_alerts` 출력을 KPI별로 이어 붙인 표: `segment_id`, `month`, `actual`, `predicted`, `residual`, `residual_pct`, `severity`, `alert_type`, `trend_change`, `kpi`, `alert_group`. 대상 KPI는 `alerting.ALERT_KPIS`(예금·대출·카드·디지털).
+**경보 입력(대상 월 예측 테이블)** — `segment_id`, `month`(경보 월 M), `kpi`, `y_prev`(M-1 실적), `y_true`(M 실적), `y_pred`(M-1 시점의 M 예측, 표본 외), 모두 원 척도(백만원). 선택 열: `customer_count`·`prev_customer_count`(없으면 `score_alerts_for_month`가 패널에서 붙임), `model`(그 KPI에 쓴 예측기 이름, 출력에 그대로 남음). `y_pred`는 예측 단계가 KPI별로 고른 예측기(지속성 또는 학습 모델)의 값이어야 하며, 테이블을 만드는 것은 예측 단계 몫입니다. 지금 `run_mvp`는 기본 생산자 `alerting.registry_forecast_table(panel_fe, tr.asof, ...)`(as-of 레지스트리의 1개월 항목을 `forecasting.predict_for_month`로 M-1 행에 적용해 선택표의 예측기(기준선이면 기준선)와 표본 외 검사를 그대로 따름. `model`은 `forecasting.model_label`. M-1이 첫 관측 전(`pre_birth`)이면 표본 외 예측이 없어 행을 내지 않음)을 쓰고, 백테스트는 `alerting.harness_forecast_table`로 `forecast_table`의 h=1 행을 바꿔 씁니다(`target_month`가 M, `y_now`가 `y_prev`, `cc_now`/`cc_true`가 전월/당월 고객 수).
 
-**`watchlist`** (`watchlist_alerts.csv`) — `alerts` 중 선택한 행 + `alert_score` + 세그먼트 키 4열.
+**`alerts`** — `models.residual_alerts.score_alerts` 출력(`ALERT_COLS`), (month, segment_id, kpi) 순. 대상 KPI는 `alerting.ALERT_KPIS`(예금·대출·카드·디지털).
+- 대상: 당월 고객 > 0인 행(KPI마다 한 행). 연속 무거래(전월·당월 고객 0)와 첫 관측 전은 행이 없고, 세그먼트의 첫 관측 월도 예측 테이블에 행이 없어(전월이 `pre_birth`) 경보 대상이 아닙니다. 신규 공백(전월 고객 > 0 → 당월 0)은 `alert_type = "EMPTY"`인 세그먼트당 한 행이고(KPI 열은 비고 `empty_kpis`에 하한을 넘은 KPI를 쉼표로), 총 경보 수(`get_alert_summary`의 `total_alerts`)에 넣지 않습니다(`empty_count`). 첫 관측 월을 빼면 `features.eligibility`의 `either` 기준과 같은 구분입니다.
+- `alert_type`: `DROP`, `SPIKE`, `EMPTY`, `NORMAL`. `material`(bool) = max(예측, 전월, 당월) ≥ KPI 하한(`cfg.alert_min_scale`: 예금·대출·디지털 100, 카드 10백만원). 하한 미만은 `NORMAL`. 고객 수 하한은 없고 `customer_count`·`prev_customer_count`를 냅니다.
+- `log_ratio` = log((실적 + c) / (예측 + c)), c = KPI 하한. `log_ratio ≤ log1p(하락 임계)`면 `DROP`, `≥ log1p(상승 임계)`면 `SPIKE`(`cfg.alert_thresholds`, 예금 −15%/+30%, 대출·디지털 −20%/+40%, 카드 −25%/+50%).
+- `severity`(DROP·SPIKE만, 그 밖은 비어 있음): |log_ratio| ≥ log 3 `CRITICAL`, ≥ log 2 `HIGH`, ≥ log 1.5 `MEDIUM`, 탐지 임계 이상 `LOW`(`cfg.alert_severity_ratios`). 하락도 같은 배율(1/3, 1/2, 1/1.5)에서 같은 등급입니다.
+- `actual`(= `y_true`), `predicted`(= `y_pred`), `prev_actual`(= `y_prev`), `residual` = 실적 − 예측, `residual_pct` = 잔차 / max(예측, c)(표시용, 예측 0에서도 유한), `impact` = |잔차|(백만원).
 
-**`drivers`** (`watchlist_drivers.csv`) — `month`, `segment_id`, `kpi`, `alert_type`, `residual_pct`, `driver`.
+**`watchlist`** (`watchlist_alerts.csv`) — `alerts`의 DROP·SPIKE 행을 심각도 → `impact` → `segment_id` → `kpi` 순으로 정렬한 상위 `top_n`건(쿼터 없음, 입력 행 순서와 무관) + `alert_score`(= |log_ratio|, 표시용) + 세그먼트 키 4열 + `driver_kind`·`driver_summary`(`drivers`를 (segment_id, kpi)로 붙인 것).
+
+**`drivers`** (`watchlist_drivers.csv`) — 워치리스트 행마다 한 행, 키 (segment_id, kpi): `month`, `segment_id`, `kpi`, `alert_type`, `residual_pct`, `driver_kind`, `driver`. `driver_kind = "contrib"`는 그 KPI에 학습 모델을 썼을 때 그 모델의 1개월 예측 기여도(m-1 행)로 만든 '예측 근거' 문장이고(최대 |기여|의 10% 미만 항은 문장에서 뺌. 잔차의 원인 설명은 아님), `"mom_change"`는 기준선 예측기(경보 입력 `model`이 `alerting.BASELINE_MODELS`: 하네스 이름 `persistence`·`seasonal_naive`, 레지스트리 라벨 `naive`)거나 기여도를 낼 모델이 없을 때 전월 대비 실제 변화를 고객 수 변화와 고객당 금액 변화로 나눈 한 줄입니다.
 
 **`actions`** (`actions_top.csv`) — `month`, `segment_id`, `action_type`, `title`, `rationale`, `score`, 세그먼트 키 4열. `actions_enhanced.csv`는 `segment_id`, `month`, `action_type`, `title`, `rationale`, `cause_summary`, `score`, `urgency`, `category`.
 
-**`FxResult`** — `regime: FXRegimeResult`(`source`가 `"external"` 또는 `"panel"`), `scores`(`fx_segment_scores.csv`: `segment_id`, `month`, `FX총액`, `opportunity_score`, `risk_score`, ..., `priority_grade`, `combined_priority`), `summary`(경영 요약 환율 카드: `fx_level`, `trend`, `volatility`, `mom_pct`).
+**`FxResult`** — `regime: FXRegimeResult`(`source`가 `"external"` 또는 `"panel"`, `as_of` = 레짐 표의 마지막 달), `scores`(`fx_segment_scores.csv`: `segment_id`, `month`, `FX총액`, `opportunity_score`, `risk_score`, ..., `risk_factors`·`recommended_actions`(`fx_regime.FX_LIST_SEP` = `"; "`로 이음, `split_fx_list`로 나눔), `priority_grade`(`combined_priority` 순위 상위 20/30/30/20% = A/B/C/D, `cfg.fx_grade_shares`. 동점은 같은 등급), `combined_priority`; 대상은 기준월 `FX총액` ≥ `cfg.fx_min_amount`(1백만원)인 세그먼트), `summary`(환율 카드: `fx_level`, `trend`, `volatility`, `mom_pct`, `month`(기준월 'YYYY-MM')). 환율과 패널은 기준월(`build_fx(..., as_of)`, `run_mvp`는 패널 마지막 달)까지로 잘라 레짐·점수·05·00 카드가 같은 달을 씁니다. 외부 일별 파일이 패널보다 길어도 마지막 달 상태를 쓰지 않습니다. 변동성 레짐(LowVol/MedVol/HighVol)의 분위수 경계는 자른 시점까지의 가용 이력 전체로 정하므로, 이력 시작월(외부 파일 대 패널 36개월)에 따라 경계 근처 달의 라벨이 달라질 수 있습니다.
 
 ## 평가와 백테스트 (`imradar.eval`)
 
@@ -86,6 +93,11 @@
 - `score_table` — 창별(`model, kpi, horizon, train_end`)·통합(`model, kpi, horizon`) 지표 블록, 긴 형식(`subset` = `all`/`obs`/`pos`).
 - `select_models` — KPI × horizon마다 통합 WAPE가 가장 낮은 기준선을 기준(`ref_model`)으로 두고, 학습 모델 중 통합 WAPE가 가장 낮은 하나(`best_learned`)만 심사합니다. 그 모델의 통합 WAPE가 기준보다 낮고 공통 창의 과반(4개 창이면 3개 이상)에서 기준보다 낮으면 `eligible`·`chosen`, 아니면 기준이 `chosen`입니다(둘째 학습 모델로 내려가지 않음).
 - 출력: `backtest_windows.csv`, `backtest_pooled.csv`, `backtest_selection.csv`, `backtest_fits.csv`(학습·평가 행 수와 월 범위), `backtest_config.json`, `backtest_summary.json`(설정, 부분집합별 통합 지표, 전체 행 창별 지표, 선택표. 루트 `.gitignore`가 CSV를 무시하므로 커밋할 결과는 이 파일), `--save_predictions`면 `backtest_predictions.parquet`. `scripts/backtest_models.py`는 여기에 `model_selection.csv`(선택표 + 통합 근거 지표, `registry_type`·`target_mode`), `rolling_metrics.csv`(창별 + 통합 행 `train_end=pooled`), `--registry_json`을 주면 그 경로에 `model_registry.json`(운영 선택표는 `--registry_json outputs/models/model_registry.json`. 주지 않으면 쓰지 않으므로 일부 KPI·후보만 도는 실행이 운영 선택표를 덮지 않음)을 더 씁니다. 기본 후보는 다섯 가지(`models.selection.DEFAULT_CANDIDATES`), `--n_jobs`·`--n_estimators`로 LightGBM 설정을 바꿉니다.
+
+**경보 백테스트** (`eval.alert_backtest`, CLI `scripts/backtest_alerts.py`) — 롤링 원점 예측 테이블의 h=1 행을 `alerting.harness_forecast_table`로 경보 입력으로 바꿔 경보 월(기본 2024-02~2024-09. 커밋 pkl은 2024-01이 표본 안이고, 라벨에 이후 3개월이 필요)마다 `score_alerts`를 적용합니다. 예측기는 `--candidates`(기준선, 스크립트 안에서 계산)와 `--predictions`(`backtest_models.py --save_predictions`의 parquet)로 넣고, 같은 규칙을 전월 실적 기준(`mom`, y_pred = y_prev)으로도 적용합니다.
+- 라벨(`shift_labels`, 하한은 경보 실질성 하한과 같음): `persistent`(이동 지속성: 당월 전월 대비 ±20% 이동이 이후 3개월 평균에서도 유지되고 |이동 금액| ≥ 하한. 당월 이동을 조건으로 쓰므로 '조기경보'가 아니라 '이동 지속성 탐지'이고 전월 대비 기준에 유리), `forward`(전향: 직전 3개월 평균 → 이후 3개월 평균 ±20%, 당월 이동 조건 없음). 라벨 하한과 경보 하한이 같아 하한으로 거른 만큼 정밀도가 기계적으로 오른다는 노트를 출력에 함께 남깁니다.
+- 지표(`evaluate_alerts`, 대상은 당월 관측 KPI 행 중 라벨이 정의된 행): 경보율, 정밀도(경보 방향과 라벨 방향 일치), 재현율, DROP/SPIKE별·심각도별 정밀도, 월별 워치리스트(`build_watchlist`) 상위 N 정밀도, EMPTY 건수와 그중 하한을 넘은 KPI에 하락 라벨이 있는 비율. `compare_bases`: 모델 기준과 전월 대비 기준 경보를 both / model_only / mom_only / opposite로 나눈 건수·정밀도.
+- 출력: `alert_backtest_summary.json`(설정·노트·요약·등급별·EMPTY·기준 비교, 커밋용), `alert_backtest.md`, `alert_backtest_monthly.csv`.
 
 ## 실행 기록과 버전
 

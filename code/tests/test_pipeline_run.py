@@ -106,6 +106,11 @@ def test_raw_run_writes_manifest_and_panel_meta(raw_ext_run):
     assert m["stale_outputs"] == []
     assert res.fx is not None and res.fx.regime.source == "external"
     assert (Path(out_dir) / "segment_panel.meta.json").exists()
+    # 워치리스트 행마다 (segment_id, kpi) 설명이 붙는다
+    if not res.watchlist.empty:
+        assert res.watchlist["driver_summary"].notna().all()
+        keys = res.drivers[["segment_id", "kpi"]].apply(tuple, axis=1)
+        assert list(keys) == list(res.watchlist[["segment_id", "kpi"]].apply(tuple, axis=1))
 
 
 def test_panel_mode_reproduces_raw_mode_outputs(raw_ext_run, tmp_path):
@@ -246,25 +251,37 @@ def test_skip_train_rejects_models_whose_features_are_missing_from_panel(raw_pla
 
 
 def test_alerts_use_out_of_sample_asof_models_and_forecasts_use_prod(raw_plain_run, tmp_path, monkeypatch):
-    """경보는 대상 월 라벨을 보지 않은 as-of 레지스트리, 다음 달 예측은 운영 레지스트리를 쓴다(객체 동일성)."""
+    """경보 예측 테이블과 설명은 대상 월 라벨을 보지 않은 as-of 레지스트리, 다음 달 예측은 운영 레지스트리를
+    쓴다(객체 동일성)."""
     import imradar.pipelines.mvp as mvp
 
     raw_out, _ = raw_plain_run
     seen = {}
-    real_alerts, real_next = mvp.score_alerts_for_month, mvp.predict_next
+    real_table, real_drivers, real_next = mvp.registry_forecast_table, mvp.build_drivers, mvp.predict_next
 
-    def spy_alerts(panel_fe, registry, *a, **k):
+    def spy_table(panel_fe, registry, *a, **k):
         seen["alerts"] = registry
-        return real_alerts(panel_fe, registry, *a, **k)
+        return real_table(panel_fe, registry, *a, **k)
+
+    def spy_drivers(watchlist, panel_fe, registry, *a, **k):
+        seen["drivers"] = registry
+        return real_drivers(watchlist, panel_fe, registry, *a, **k)
 
     def spy_next(panel_fe, registry, *a, **k):
         seen["next"] = registry
         return real_next(panel_fe, registry, *a, **k)
 
-    monkeypatch.setattr(mvp, "score_alerts_for_month", spy_alerts)
+    monkeypatch.setattr(mvp, "registry_forecast_table", spy_table)
+    monkeypatch.setattr(mvp, "build_drivers", spy_drivers)
     monkeypatch.setattr(mvp, "predict_next", spy_next)
     res = run_mvp(_panel_opts(raw_out, tmp_path))
-    assert seen["alerts"] is res.train.asof and seen["next"] is res.train.prod
+    assert seen["alerts"] is res.train.asof and seen["drivers"] is res.train.asof
+    assert seen["next"] is res.train.prod
+    # 경보 표 model 열은 선택표의 예측기 라벨(forecasting.model_label)
+    from imradar.pipelines.forecasting import model_label
+
+    for kpi, label in res.alerts.dropna(subset=["kpi"]).groupby("kpi")["model"].first().items():
+        assert label == model_label(res.train.asof[(kpi, 1)])
     card = res.train.asof[("카드총사용", 1)]["model"]
     assert pd.Timestamp(card.label_end) < res.month
     assert res.train.prod[("카드총사용", 1)]["model"].label_end == res.month.strftime("%Y-%m")

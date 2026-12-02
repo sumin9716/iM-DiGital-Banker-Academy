@@ -17,7 +17,13 @@ from imradar.config import RadarConfig
 from imradar.data.panel_store import BasePanel, load_base_panel, panel_meta_path, read_panel_meta, save_feature_panel
 from imradar.features.version import model_feature_version
 from imradar.pipelines.actions import enrich_with_similarity, next_month_preds, recommend_enhanced, recommend_rule_actions
-from imradar.pipelines.alerting import build_drivers, build_watchlist_for_month, score_alerts_for_month
+from imradar.pipelines.alerting import (
+    attach_drivers,
+    build_drivers,
+    build_watchlist_for_month,
+    registry_forecast_table,
+    score_alerts_for_month,
+)
 from imradar.pipelines.build_panel import (
     FeaturePanel,
     build_base_panel_from_raw,
@@ -195,12 +201,15 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
         print(f"Saved next forecasts: {manifest.write_csv(fc_long, os.path.join('forecasts', 'segment_forecasts_next.csv'))}")
     fc = forecasts_wide(fc_long)
 
-    # 마지막 달 경보·워치리스트·설명. 경보 대상 월의 라벨을 보지 않은 as-of 모델(기준선이면 기준선)을 쓴다
-    alerts = score_alerts_for_month(panel_fe, tr.asof, fp.model_targets, last_month)
+    # 마지막 달 경보·워치리스트·설명. 경보 입력은 대상 월 예측 테이블(docs/PIPELINE.md)이고,
+    # 경보 대상 월의 라벨을 보지 않은 as-of 모델(기준선이면 기준선)로 만든다
+    alert_fc = registry_forecast_table(panel_fe, tr.asof, fp.model_targets, last_month)
+    alerts = score_alerts_for_month(alert_fc, panel_fe, last_month, cfg)
     watchlist = build_watchlist_for_month(alerts, fp.segment_meta, top_n=opts.topn_watchlist)
+    drivers = build_drivers(watchlist, panel_fe, tr.asof, fp.model_targets, last_month)
+    watchlist = attach_drivers(watchlist, drivers)
     if not watchlist.empty:
         print(f"Saved watchlist: {manifest.write_csv(watchlist, 'watchlist_alerts.csv')}")
-    drivers = build_drivers(alerts, watchlist, panel_fe, tr.asof, fp.model_targets, last_month)
     if not drivers.empty:
         print(f"Saved drivers: {manifest.write_csv(drivers, 'watchlist_drivers.csv')}")
 
@@ -220,10 +229,10 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
             print(f"Saved enriched actions: {manifest.write_csv(enriched, 'actions_with_similarity.csv')}")
             print(f"Saved similarity report: {manifest.write_csv(similarity, 'segment_similarity_report.csv')}")
 
-    # FX 레짐(외부 일별 환율 파일, 없으면 패널 월별 환율)과 FX 세그먼트 점수
+    # FX 레짐(외부 일별 환율 파일, 없으면 패널 월별 환율. 패널 마지막 달까지로 자름)과 FX 세그먼트 점수
     fx = None
     with manifest.soft("fx"):
-        fx = build_fx(panel_fe, external_dir)
+        fx = build_fx(panel_fe, external_dir, as_of=last_month)
         if fx is not None:
             print(f"FX regime source: {fx.regime.source}")
             print(f"Saved FX scores: {manifest.write_csv(fx.scores, 'fx_segment_scores.csv')}")

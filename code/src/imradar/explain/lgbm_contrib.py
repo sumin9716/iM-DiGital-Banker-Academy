@@ -8,7 +8,7 @@ from imradar.features.kpi import TRANSFORM_PREFIXES, strip_transform_prefix
 from imradar.models.forecast_lgbm import ForecastModel, predict_with_model
 
 
-# SHAP 기반 피처 기여도 분석
+# LightGBM pred_contrib(Tree SHAP 값) 기반 피처 기여도
 
 def local_feature_contrib(
     fm: ForecastModel,
@@ -49,41 +49,6 @@ def local_feature_contrib(
     out["abs_contribution"] = out["contribution"].abs()
     out = out.sort_values("abs_contribution", ascending=False).reset_index(drop=True)
     return out
-
-
-def compute_shap_values(
-    fm: ForecastModel,
-    df: pd.DataFrame,
-    use_tree_shap: bool = True,
-) -> np.ndarray:
-    """
-    SHAP 값 계산 (LightGBM Tree SHAP 또는 pred_contrib)
-    
-    Args:
-        fm: ForecastModel instance
-        df: Input DataFrame
-        use_tree_shap: True면 SHAP 라이브러리 사용, False면 pred_contrib 사용
-    
-    Returns:
-        SHAP values array (n_samples, n_features)
-    """
-    X = df[fm.feature_cols].copy()
-    for c in fm.categorical_cols:
-        if c in X.columns:
-            X[c] = X[c].astype("category")
-
-    if use_tree_shap:
-        try:
-            import shap
-            explainer = shap.TreeExplainer(fm.model)
-            shap_values = explainer.shap_values(X)
-            return shap_values
-        except ImportError:
-            print("SHAP 라이브러리가 설치되지 않음. pred_contrib 사용.")
-
-    # Fallback to pred_contrib
-    contribs = fm.model.predict(X, pred_contrib=True)
-    return contribs[:, :-1]  # bias 제외
 
 
 def batch_feature_contrib(
@@ -236,19 +201,16 @@ def group_importance_summary(
     return result_df.sort_values("total_importance", ascending=False).reset_index(drop=True)
 
 
-def driver_sentence(contrib_df: pd.DataFrame, max_terms: int = 3) -> str:
+def driver_sentence(contrib_df: pd.DataFrame, max_terms: int = 3, min_share: float = 0.1) -> str:
+    """기여도 표(local_feature_contrib)를 '상승 요인: … / 하락 요인: …' 한 문장으로.
+
+    |기여|가 최대 |기여|의 min_share 미만인 항은 문장에서 뺀다(기여도 표 자체는 그대로).
     """
-    Convert contribution list to a concise Korean driver sentence.
-    
-    Args:
-        contrib_df: Contribution DataFrame
-        max_terms: Maximum number of terms to include
-    
-    Returns:
-        Korean driver explanation sentence
-    """
-    pos = contrib_df[contrib_df["direction"] == "POS"].sort_values("contribution", ascending=False).head(max_terms)
-    neg = contrib_df[contrib_df["direction"] == "NEG"].sort_values("contribution", ascending=True).head(max_terms)
+    c = contrib_df.drop_duplicates("feature")
+    if len(c):
+        c = c[c["contribution"].abs() >= min_share * c["contribution"].abs().max()]
+    pos = c[c["contribution"] > 0].sort_values("contribution", ascending=False).head(max_terms)
+    neg = c[c["contribution"] < 0].sort_values("contribution", ascending=True).head(max_terms)
 
     def _fmt(df: pd.DataFrame) -> str:
         feats = df["feature"].tolist()

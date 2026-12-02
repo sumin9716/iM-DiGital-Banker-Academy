@@ -49,8 +49,9 @@ def test_util_rate_over_100_percent_is_displayed_as_capped():
     for actions in (generate_actions_for_row(row, {}, top_k=20), generate_enhanced_actions(row, {}, top_k=20)):
         (a,) = _liquidity(actions)
         assert "100% 초과" in a.rationale and "320%" not in a.rationale
+    # FX 리스크 점수는 1을 넘는 한도소진율을 정의 확인 전까지 신호로 쓰지 않는다(위험 문구도 없음)
     _, _, factors = compute_fx_risk_score(row, "Range_MedVol", "MedVol")
-    assert "한도소진율 위험 (100% 초과)" in factors
+    assert not any("한도소진율" in f for f in factors)
 
 
 def test_enhanced_liquidity_thresholds_come_from_config():
