@@ -168,6 +168,10 @@ def test_backtest_selection_adopts_learned_model_only_when_it_beats_baselines(ta
     assert not sel.loc[("예금총잔액", 1, "bad"), "eligible"]
     chosen = res.chosen().set_index(["kpi", "horizon"])["model"]
     assert chosen.loc[("순유입", 1)] == "oracle"
+    # 완벽 예측: skill 1, WAPE 0, 합계비 1, SMAPE 0(0/0 행 포함)
+    o = res.pooled.set_index(["subset", "model", "kpi", "horizon"]).loc[("all", "oracle", "예금총잔액", 1)]
+    assert o["skill"] == 1.0 and o["wape"] == 0.0 and o["smape_pct"] == 0.0
+    assert o["sum_ratio"] == pytest.approx(1.0) and o["zero_frac"] > 0
 
 
 def test_feature_columns_exclude_harness_target_and_ids(target_panel, cfg):
