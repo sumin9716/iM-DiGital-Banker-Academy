@@ -235,9 +235,16 @@ def train_models(
     에서 읽는다. eval은 train_end가 있을 때만 만들고 [test_start, test_end] 원점월 지표(metrics)를 낸다.
     asof는 alert_month(기본 패널 마지막 달) M에 대해 라벨 <= M-1로 학습한 h=1 모델이다.
     모델 파일이 없으면 FileNotFoundError, 피처 버전·열이 맞지 않으면 FeatureVersionMismatch,
-    읽은 모델의 학습 대상 모드가 선택표와 다르거나 asof 모델이 M의 라벨을 학습했으면 ValueError.
+    읽은 모델의 학습 대상 모드가 선택표와 다르거나 asof 모델이 M의 라벨을 학습했거나 train_end >= test_start면
+    ValueError.
     """
     load_dir = load_dir or save_dir
+    if train_end is not None and test_start is not None and pd.Timestamp(train_end) >= pd.Timestamp(test_start):
+        # 원점월 test_start의 라벨까지 학습하면 홀드아웃 지표(forecast_metrics.csv)가 표본 내 값이 된다
+        raise ValueError(
+            f"평가용 모델 학습 종료({_month_str(train_end)})가 test_start({_month_str(test_start)}) 이후입니다. "
+            "--train_end를 --test_start 이전 달로 주세요."
+        )
     selection_path = None
     if not isinstance(selection, dict):
         selection_path = str(selection)

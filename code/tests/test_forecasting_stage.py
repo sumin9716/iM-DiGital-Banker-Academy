@@ -228,3 +228,12 @@ def test_skip_train_requires_selection_and_model_files(target_panel, tmp_path):
         partial = fixed_selection({("예금총잔액", 1): "persistence", ("예금총잔액", 2): "persistence"})
         train_models(target_panel, {"예금총잔액": "log1p_예금총잔액"}, LIGHT,
                      selection={(m["kpi"], m["horizon"]): m for m in partial["models"]}, save_dir=str(tmp_path))
+
+
+def test_eval_models_must_end_before_holdout_window(target_panel, tmp_path):
+    """평가용 모델 학습 종료가 평가 시작 원점월 이후면 홀드아웃 지표가 표본 내 값이 되므로 멈춘다."""
+    sel = _selection(tmp_path)
+    with pytest.raises(ValueError, match="test_start"):
+        train_models(target_panel, TARGETS, LIGHT, selection=str(sel), save_dir=str(tmp_path / "models"),
+                     train_end=M("2024-01-01"), test_start=M("2024-01-01"))
+    assert not (tmp_path / "models").exists()
