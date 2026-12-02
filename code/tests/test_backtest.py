@@ -315,3 +315,11 @@ def test_backtest_script_writes_tables(target_panel, tmp_path):
     assert {"wape", "wape_naive", "skill", "sum_ratio", "medae_log", "win_rate"} <= set(summary["pooled"][0])
     with pytest.raises(SystemExit, match="후보"):
         _load_script().main(argv + ["--candidates", "persistence,nope"])
+
+
+def test_backtest_script_records_repo_relative_panel_path():
+    """커밋할 요약 JSON에 로컬 절대 경로를 남기지 않는다."""
+    mod = _load_script()
+    assert mod._display_path(mod.REPO_ROOT / "outputs" / "segment_panel.parquet") == "outputs/segment_panel.parquet"
+    outside = Path("/elsewhere/panel.parquet")
+    assert mod._display_path(outside) == str(outside)

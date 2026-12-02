@@ -33,6 +33,14 @@ def _csv_list(s: str) -> list:
     return [x.strip() for x in s.split(",") if x.strip()]
 
 
+def _display_path(path: Path) -> str:
+    """요약 JSON에 남길 경로: 저장소 안이면 code/ 기준 상대 경로(로컬 절대 경로를 커밋하지 않음)."""
+    try:
+        return Path(path).resolve().relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="롤링 원점 백테스트(후보 비교와 KPI × horizon 선택)")
     ap.add_argument("--panel_path", default=str(REPO_ROOT / "outputs" / "segment_panel.parquet"))
@@ -83,7 +91,7 @@ def main(argv=None) -> None:
         window=args.window,
         metric=args.metric,
     )
-    res.config["panel_path"] = str(panel_path)
+    res.config["panel_path"] = _display_path(panel_path)
     paths = res.save(args.out_dir, predictions=args.save_predictions)
 
     pooled = res.pooled[res.pooled["subset"] == "all"]
