@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from imradar.config import RadarConfig
-from imradar.eval.frames import value_at
+from imradar.eval.frames import LABEL_COLS, evaluate_predictions, value_at
 from imradar.features.kpi import inverse_target_col
 from imradar.features.version import FEATURE_VERSION
 from imradar.models.forecast_ensemble import EnsembleModel, evaluate_ensemble
@@ -59,6 +59,19 @@ def test_evaluate_forecast_row_counts_by_subset(target_panel):
     # 예금이 늘 0인 s3은 빠지고 s2는 2023-03, 2023-08만 양수→양수
     assert m["pos_n"] == 4 * 6 + 2
     assert m["zero_frac"] == pytest.approx((6 + 3) / 36)
+
+
+def test_evaluate_predictions_hides_label_columns_from_predict(target_panel):
+    seen = []
+
+    def predict(frame):
+        seen.append(set(frame.columns))
+        return frame["log1p_예금총잔액"].to_numpy()
+
+    m = evaluate_predictions(target_panel, "log1p_예금총잔액", 1, predict, test_start_month=M("2024-01-01"))
+    assert m["n"] == 6 * 5
+    assert not set(LABEL_COLS) & seen[0]
+    assert {"y_now", "y_snaive", "label_month"} <= seen[0]
 
 
 def test_evaluate_forecast_empty_window(target_panel):

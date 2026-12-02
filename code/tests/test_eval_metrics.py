@@ -59,6 +59,7 @@ def test_block_prediction_equal_to_current_matches_persistence(log_rows):
     assert b["wape"] == pytest.approx(b["wape_naive"])
     assert b["medae_log"] == pytest.approx(b["medae_log_naive"])
     assert b["win_rate"] == 0.0
+    assert b["sum_ratio"] == pytest.approx(b["sum_ratio_naive"])
     assert b["n"] == 200
 
 
@@ -86,7 +87,7 @@ def test_block_seasonal_keys_only_when_given(log_rows):
     y, cur = log_rows
     assert "wape_snaive" not in forecast_metric_block(y, cur, cur, np.expm1)
     b = forecast_metric_block(y, cur, cur, np.expm1, y_seasonal=y)
-    assert b["wape_snaive"] == 0.0 and b["r2_snaive"] == 1.0
+    assert b["wape_snaive"] == 0.0 and b["r2_snaive"] == 1.0 and b["sum_ratio_snaive"] == pytest.approx(1.0)
 
 
 def test_block_mask_and_empty():

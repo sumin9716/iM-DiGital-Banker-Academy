@@ -56,9 +56,9 @@
 
 **평가 행** (`frames.target_frame(panel, target_col, h)`) — `pre_birth`가 아니고 t와 t+h 값이 있는 (세그먼트, 원점월 t) 행. 라벨과 계절 나이브는 행 위치가 아니라 월로 찾습니다. 붙는 열(`HARNESS_COLS`): `label_month`(t+h), `y_now`·`y_true`·`y_snaive`(학습 대상 척도. `y_snaive`는 t+h-12월 값, 없으면 `y_now`), `y_now_raw`·`y_true_raw`(원 척도, 백만원), `cc_now`·`cc_true`(t, t+h 고객 수). 0으로 채운 무관측 월은 실제 0으로 평가합니다.
 
-**지표 블록** (`metrics.forecast_metric_block`, 키 `BLOCK_KEYS`) — 학습 대상 척도: `n`, `mae`, `rmse`, `r2`, `r2_naive`, `skill`(1 − MSE/MSE_지속성), `medae_log`·`medae_log_naive`(중앙 |Δlog|), `win_rate`(지속성보다 오차가 작은 행 비율). 원 척도: `wape`, `wape_naive`, `sum_ratio`(예측합/실측합), `smape_pct`(보조, 0/0은 오차 0), `zero_frac`(실측 0 비율). 계절 나이브를 주면 `r2_snaive`, `wape_snaive`. 부분집합은 접두어로 구분합니다: 없음 = 전체 행, `obs_` = 관측→관측(t, t+h 고객 수 > 0), `pos_` = 0이 아닌→0이 아닌 값(금액 KPI는 양수→양수, 순유입은 부호가 바뀌어도 포함). 세그먼트 상대오차는 `pos_medae_log`/`pos_medae_log_naive`, `pos_win_rate`로 봅니다.
+**지표 블록** (`metrics.forecast_metric_block`, 키 `BLOCK_KEYS`) — 학습 대상 척도: `n`, `mae`, `rmse`, `r2`, `r2_naive`, `skill`(1 − MSE/MSE_지속성), `medae_log`·`medae_log_naive`(중앙 |Δlog|), `win_rate`(지속성보다 오차가 작은 행 비율). 원 척도: `wape`, `wape_naive`, `sum_ratio`(예측합/실측합), `sum_ratio_naive`, `smape_pct`(보조, 0/0은 오차 0), `zero_frac`(실측 0 비율). 계절 나이브를 주면 `r2_snaive`, `wape_snaive`, `sum_ratio_snaive`. 부분집합은 접두어로 구분합니다: 없음 = 전체 행, `obs_` = 관측→관측(t, t+h 고객 수 > 0), `pos_` = 0이 아닌→0이 아닌 값(금액 KPI는 양수→양수, 순유입은 부호가 바뀌어도 포함). 세그먼트 상대오차는 `pos_medae_log`/`pos_medae_log_naive`, `pos_win_rate`로 봅니다.
 
-`models.forecast_lgbm.evaluate_forecast`, `forecast_ensemble.evaluate_ensemble`, `scripts/evaluate_models.py`(→ `model_evaluation.csv`, 식별 열 → `metrics.REPRESENTATIVE_COLS` → 나머지)가 이 블록을 씁니다. MAPE와 분수 SMAPE(`smape`), 로그 척도 `wmape`는 없앴습니다.
+`models.forecast_lgbm.evaluate_forecast`, `forecast_ensemble.evaluate_ensemble`, `scripts/evaluate_models.py`(→ `model_evaluation.csv`, 식별 열 → `metrics.REPRESENTATIVE_COLS` → 나머지)가 이 블록을 씁니다. 대표 열은 로그 R²·원화 WAPE·합계비(모델/지속성/계절 나이브), 양수→양수 상대오차, 관측 행 R²·WAPE이고, 0↔양수 전이 행이 좌우하는 로그 MSE `skill`은 대표 열에 넣지 않습니다. `evaluate_predictions`는 `predict`에 `LABEL_COLS`를 뺀 행을 넘깁니다. MAPE와 분수 SMAPE(`smape`), 로그 척도 `wmape`는 없앴습니다.
 
 **롤링 원점 백테스트** (`backtest.run_backtest(panel, candidates, ...)`, CLI `scripts/backtest_models.py`)
 - 학습 종료월 `train_ends`(기본 2023-09, 2023-12, 2024-03, 2024-06)마다 후보를 학습하고 직후 `window`(기본 3)개월을 원점월로 평가. 학습 행은 원점월 ≤ 학습 종료, 라벨 월 ≤ 학습 종료 + 1개월(h>1 엠바고).

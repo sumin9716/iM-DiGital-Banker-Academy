@@ -144,7 +144,8 @@ def evaluate_predictions(
     time_col: str = "month",
     group_col: str = "segment_id",
 ) -> Dict[str, float]:
-    """원점월 t가 [test_start, test_end]인 평가 행에 predict(행 → 학습 대상 척도 예측)를 적용해 지표를 낸다."""
+    """원점월 t가 [test_start, test_end]인 평가 행에 predict(행 → 학습 대상 척도 예측)를 적용해 지표를 낸다.
+    predict에는 LABEL_COLS를 뺀 행을 넘긴다."""
     frame = target_frame(panel, target_col, horizon, time_col, group_col)
     mask = np.ones(len(frame), dtype=bool)
     if test_start_month is not None:
@@ -152,5 +153,6 @@ def evaluate_predictions(
     if test_end_month is not None:
         mask &= (frame[time_col] <= test_end_month).to_numpy()
     test = frame.loc[mask]
-    y_pred = np.asarray(predict(test), dtype="float64") if len(test) else np.array([], dtype="float64")
+    test_in = test.drop(columns=list(LABEL_COLS))
+    y_pred = np.asarray(predict(test_in), dtype="float64") if len(test) else np.array([], dtype="float64")
     return score_frame(test, y_pred, target_col)
