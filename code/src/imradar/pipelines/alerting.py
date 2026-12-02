@@ -59,10 +59,13 @@ def registry_forecast_table(
     """레지스트리의 1개월 모델(month - 1 행에 적용)로 대상 월 예측 테이블(ALERT_INPUT_COLS + model)을 만든다.
 
     model 열은 레지스트리 항목 종류('lgbm', 'ensemble' 등)다. 모델이 없는 KPI는 빠진다.
+    전월 행이 없거나 첫 관측 전(pre_birth)인 세그먼트는 표본 외 예측이 없으므로 뺀다(하네스 target_frame과 같음).
     """
     month = pd.Timestamp(month)
     cur = panel_fe[panel_fe["month"] == month]
     prev = panel_fe[panel_fe["month"] == month_add(month, -1)]
+    if "pre_birth" in prev.columns:
+        prev = prev[pd.to_numeric(prev["pre_birth"], errors="coerce").fillna(0).to_numpy() == 0]
     frames = []
     for kpi in kpis:
         if kpi not in model_targets:
@@ -71,7 +74,7 @@ def registry_forecast_table(
         if pred_df is None:
             continue
         t = cur[["segment_id", kpi]].rename(columns={kpi: "y_true"})
-        t = t.merge(prev[["segment_id", kpi]].rename(columns={kpi: "y_prev"}), on="segment_id", how="left")
+        t = t.merge(prev[["segment_id", kpi]].rename(columns={kpi: "y_prev"}), on="segment_id", how="inner")
         t = t.merge(pred_df.drop(columns="month").rename(columns={f"pred_{kpi}": "y_pred"}), on="segment_id", how="left")
         t["month"] = month
         t["kpi"] = kpi

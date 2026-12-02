@@ -193,6 +193,30 @@ def test_harness_forecast_table_maps_h1_rows_to_alert_input():
     assert out.iloc[0]["alert_type"] == "DROP" and out.iloc[0]["model"] == "persistence"
 
 
+def test_registry_forecast_table_skips_origins_before_first_observation():
+    # 전월이 첫 관측 전(pre_birth, KPI·피처 결측)이면 그 행으로 낸 예측은 표본 외 예측이 아니다.
+    # 하네스(eval.frames.target_frame)처럼 예측 테이블에서 뺀다
+    import lightgbm as lgb
+
+    from imradar.models.forecast_lgbm import ForecastModel
+    from imradar.pipelines.alerting import registry_forecast_table
+
+    prev = pd.Timestamp("2024-05-01")
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({"x1": rng.normal(size=100)})
+    est = lgb.LGBMRegressor(n_estimators=5, min_child_samples=5, verbose=-1, n_jobs=1).fit(X, 6 + X["x1"])
+    fm = ForecastModel(kpi="log1p_예금총잔액", horizon=1, feature_cols=["x1"], categorical_cols=[], model=est)
+    panel = pd.DataFrame({
+        "segment_id": ["old", "old", "new", "new"], "month": [prev, M, prev, M],
+        "pre_birth": [0, 0, 1, 0], "customer_count": [3, 3, 0, 2],
+        "예금총잔액": [500.0, 450.0, np.nan, 800.0], "x1": [0.5, 0.4, np.nan, 0.3],
+    })
+    reg = {("예금총잔액", 1): {"type": "lgbm", "model": fm}}
+    t = registry_forecast_table(panel, reg, {"예금총잔액": "log1p_예금총잔액"}, M)
+    assert list(t["segment_id"]) == ["old"]
+    assert t.iloc[0]["y_prev"] == 500.0 and t.iloc[0]["y_true"] == 450.0 and np.isfinite(t.iloc[0]["y_pred"])
+
+
 def test_score_alerts_for_month_takes_counts_from_panel():
     from imradar.pipelines.alerting import score_alerts_for_month
 
