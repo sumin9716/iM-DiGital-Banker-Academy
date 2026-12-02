@@ -8,7 +8,7 @@ from imradar.features.kpi import TRANSFORM_PREFIXES, strip_transform_prefix
 from imradar.models.forecast_lgbm import ForecastModel, predict_with_model
 
 
-# SHAP 기반 피처 기여도 분석
+# LightGBM pred_contrib(Tree SHAP 값) 기반 피처 기여도
 
 def local_feature_contrib(
     fm: ForecastModel,
@@ -49,41 +49,6 @@ def local_feature_contrib(
     out["abs_contribution"] = out["contribution"].abs()
     out = out.sort_values("abs_contribution", ascending=False).reset_index(drop=True)
     return out
-
-
-def compute_shap_values(
-    fm: ForecastModel,
-    df: pd.DataFrame,
-    use_tree_shap: bool = True,
-) -> np.ndarray:
-    """
-    SHAP 값 계산 (LightGBM Tree SHAP 또는 pred_contrib)
-    
-    Args:
-        fm: ForecastModel instance
-        df: Input DataFrame
-        use_tree_shap: True면 SHAP 라이브러리 사용, False면 pred_contrib 사용
-    
-    Returns:
-        SHAP values array (n_samples, n_features)
-    """
-    X = df[fm.feature_cols].copy()
-    for c in fm.categorical_cols:
-        if c in X.columns:
-            X[c] = X[c].astype("category")
-
-    if use_tree_shap:
-        try:
-            import shap
-            explainer = shap.TreeExplainer(fm.model)
-            shap_values = explainer.shap_values(X)
-            return shap_values
-        except ImportError:
-            print("SHAP 라이브러리가 설치되지 않음. pred_contrib 사용.")
-
-    # Fallback to pred_contrib
-    contribs = fm.model.predict(X, pred_contrib=True)
-    return contribs[:, :-1]  # bias 제외
 
 
 def batch_feature_contrib(
