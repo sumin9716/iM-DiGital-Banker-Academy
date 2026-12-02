@@ -63,7 +63,8 @@ python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --skip_trai
 ```bash
 pytest                                   # 단위 테스트 (합성 데이터)
 ruff check .                             # 정적 검사 (설정: ruff.toml)
-python scripts/evaluate_models.py        # outputs/models/*.pkl을 커밋된 패널로 재평가 → outputs/model_evaluation.csv (피처 버전이 다르면 멈춤)
+python scripts/evaluate_models.py        # outputs/models/*.pkl을 커밋된 패널로 재평가(지속성·계절 나이브 기준선 포함) → outputs/model_evaluation.csv (피처 버전이 다르면 멈춤)
+python scripts/backtest_models.py --out_dir <폴더>  # 롤링 원점 백테스트(학습 종료 2023-09·12, 2024-03·06, 각 직후 3개월)와 KPI × h 후보 선택 → backtest_*.csv
 python scripts/monitoring_report.py      # 마지막 달과 직전 6개월의 PSI 비교 → outputs/monitoring/
 python scripts/advanced_features.py      # XAI 대상 피처 목록, CI·시나리오 설정, 세그먼트 클러스터링 → outputs/advanced_features/
 ```
@@ -117,8 +118,12 @@ src/imradar/
 │   ├── residual_alerts.py  # 잔차 경보, 워치리스트
 │   ├── hierarchical.py     # 계층 예측 조정
 │   ├── fx_regime.py        # 환율 국면, FX 기회·리스크 점수
-│   ├── risk_radar.py       # z-score 기반 리스크 점수
-│   └── backtest.py         # 롤링 백테스트 유틸
+│   └── risk_radar.py       # z-score 기반 리스크 점수
+├── eval/
+│   ├── metrics.py          # 평가 지표(WAPE, 합계비, skill, 세그먼트 상대오차, 보조 SMAPE)와 지표 블록
+│   ├── frames.py           # KPI × horizon 평가 행(t+h 라벨, 지속성·계절 나이브 값)
+│   ├── baselines.py        # 지속성, 계절 나이브 예측기
+│   └── backtest.py         # 롤링 원점 백테스트 하네스, 원점월별 예측 테이블, 후보 선택
 ├── explain/lgbm_contrib.py # 피처 기여도와 설명 문장
 ├── recommend/              # 규칙 기반 액션(rules, enhanced_rules), 원인 요약, 유사 세그먼트
 ├── pipelines/              # run_mvp 단계 함수(mvp, build_panel, forecasting, alerting, actions, fx, render,
