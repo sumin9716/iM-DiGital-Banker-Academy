@@ -1,7 +1,7 @@
 """예측 평가 지표.
 
 대표 지표: 변환 척도(log1p, 순유입은 signed log1p) R²와 지속성 대비 skill, 원 척도(백만원) WAPE와 합계비,
-세그먼트 상대오차(0이 아닌 값 → 0이 아닌 값 행의 중앙 |Δlog|와 지속성보다 나은 행 비율).
+세그먼트 상대오차(양수→양수 행의 중앙 |Δlog|와 지속성보다 나은 행 비율).
 SMAPE는 보조 지표이고 MAPE는 쓰지 않는다(0 실적에서 정의되지 않음).
 """
 
@@ -13,7 +13,7 @@ import numpy as np
 
 ArrayFn = Callable[[np.ndarray], np.ndarray]
 
-# 지표 블록의 키. 앞 접두어 없이 전체 행, obs_ 는 관측→관측 행, pos_ 는 0이 아닌→0이 아닌 행.
+# 지표 블록의 키. 앞 접두어 없이 전체 행, obs_ 는 관측→관측 행, pos_ 는 양수→양수 행.
 BLOCK_KEYS = (
     "n",
     # 변환 척도
@@ -152,13 +152,13 @@ def subset_masks(y_now_raw, y_true_raw, cc_now=None, cc_true=None) -> Dict[str, 
     """평가 부분집합 마스크(원 척도 값 기준).
 
     all: 전체 행. obs: t와 t+h 모두 고객 수 > 0(고객 수가 없으면 None).
-    pos: t와 t+h 값이 모두 0이 아님(금액 KPI는 양수→양수, 순유입은 부호가 바뀌어도 포함).
+    pos: t와 t+h 값이 모두 양수. 순유입의 부호 전환 행은 지속성 오차가 커서 승률을 왜곡하므로 넣지 않는다.
     """
     now, true = _arr(y_now_raw), _arr(y_true_raw)
     out: Dict[str, Optional[np.ndarray]] = {
         "all": np.ones(len(now), dtype=bool),
         "obs": None,
-        "pos": (now != 0) & (true != 0) & np.isfinite(now) & np.isfinite(true),
+        "pos": (now > 0) & (true > 0) & np.isfinite(now) & np.isfinite(true),
     }
     if cc_now is not None and cc_true is not None:
         a, b = np.nan_to_num(_arr(cc_now)), np.nan_to_num(_arr(cc_true))

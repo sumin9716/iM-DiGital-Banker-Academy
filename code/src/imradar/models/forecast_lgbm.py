@@ -312,7 +312,7 @@ def evaluate_forecast(
 
     키(imradar.eval.metrics): 변환 척도 n, mae, rmse, r2, r2_naive, r2_snaive, skill(지속성 대비),
     원 척도 wape, wape_naive, wape_snaive, sum_ratio, smape_pct(보조), 세그먼트 상대오차 medae_log(_naive),
-    win_rate. obs_* 는 관측→관측 행(고객 수 t, t+h > 0), pos_* 는 0이 아닌→0이 아닌 행.
+    win_rate. obs_* 는 관측→관측 행(고객 수 t, t+h > 0), pos_* 는 양수→양수 행.
     """
     return evaluate_predictions(
         df, fm.kpi, fm.horizon, lambda d: predict_with_model(fm, d),

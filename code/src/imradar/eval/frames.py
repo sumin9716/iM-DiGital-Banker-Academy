@@ -121,7 +121,7 @@ def feature_columns(
 
 
 def score_frame(frame: pd.DataFrame, y_pred, target_col: str, seasonal: bool = True) -> Dict[str, float]:
-    """target_frame 행과 예측(학습 대상 척도)으로 전체·관측·0이 아닌 행 지표 블록을 만든다."""
+    """target_frame 행과 예측(학습 대상 척도)으로 전체·관측·양수→양수 행 지표 블록을 만든다."""
     has_cc = bool(frame["cc_now"].notna().any()) if len(frame) else False
     masks = subset_masks(
         frame["y_now_raw"], frame["y_true_raw"],

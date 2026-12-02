@@ -99,16 +99,16 @@ def test_block_mask_and_empty():
     assert set(BLOCK_KEYS) <= set(e)
 
 
-def test_subset_masks_split_observed_and_nonzero_rows():
-    y_now = np.array([0.0, 0.0, 5.0, 5.0, 5.0, -3.0])
-    y_true = np.array([0.0, 4.0, 0.0, 6.0, 6.0, 2.0])
-    cc_now = np.array([0.0, 0.0, 2.0, 2.0, 2.0, 1.0])
-    cc_true = np.array([0.0, 3.0, 0.0, 2.0, np.nan, 1.0])
+def test_subset_masks_split_observed_and_positive_rows():
+    y_now = np.array([0.0, 0.0, 5.0, 5.0, 5.0, -3.0, -3.0, 4.0])
+    y_true = np.array([0.0, 4.0, 0.0, 6.0, 6.0, 2.0, -2.0, -1.0])
+    cc_now = np.array([0.0, 0.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0])
+    cc_true = np.array([0.0, 3.0, 0.0, 2.0, np.nan, 1.0, 1.0, 1.0])
     m = subset_masks(y_now, y_true, cc_now, cc_true)
-    assert m["all"].tolist() == [True] * 6
-    assert m["obs"].tolist() == [False, False, False, True, False, True]
-    # 0이 아닌 값 → 0이 아닌 값 (금액 KPI는 양수 → 양수, 순유입은 부호가 바뀌어도 포함)
-    assert m["pos"].tolist() == [False, False, False, True, True, True]
+    assert m["all"].tolist() == [True] * 8
+    assert m["obs"].tolist() == [False, False, False, True, False, True, True, True]
+    # 양수 → 양수만. 순유입의 부호 전환·음수→음수 행은 빠진다(부호가 바뀌는 행은 지속성 오차가 커서 승률을 왜곡)
+    assert m["pos"].tolist() == [False, False, False, True, True, False, False, False]
     assert subset_masks(y_now, y_true)["obs"] is None
 
 

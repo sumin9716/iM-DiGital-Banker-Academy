@@ -64,6 +64,9 @@ def test_row_counts_and_subsets_on_committed_panel(pooled):
     # 양수→양수 행 지속성의 중앙 |Δlog| (경보 대상 4개 KPI)
     got = [pooled.loc[("pos", "persistence", k, 1), "medae_log"] for k in KPIS[:4]]
     np.testing.assert_allclose(got, [0.348, 0.037, 0.294, 0.401], atol=TOL)
+    # 순유입은 유입→유입 행만(부호 전환 행 제외)
+    assert pooled.loc[("pos", "persistence", "순유입", 1), "n"] == 1897
+    assert pooled.loc[("pos", "persistence", "순유입", 1), "medae_log"] == pytest.approx(0.966, abs=TOL)
 
 
 class _Current:
