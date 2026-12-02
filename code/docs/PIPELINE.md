@@ -9,7 +9,7 @@
 | 원천 | `--raw_csv` | `build_panel.build_base_panel_from_raw`: CSV 로드 → 세그먼트-월 집계 → 전체 격자 패널. `--external_dir`/`--use_external`이면 월별 외부지표도 읽음 |
 | 패널 | `--panel_path` | `data.panel_store.load_base_panel`: 저장 패널에서 KPI 15열과 파생 피처를 지우고 기초 열만 남김. 거시지표는 패널의 값을 씀 |
 
-두 모드는 `BasePanel(panel, segment_meta, external)`에서 만나고, 그 뒤는 같은 코드를 탑니다. 커밋 패널을 기초 열에서 다시 계산하면 383열이 모두 재현됩니다(`tests/test_golden_panel.py`). 원천이 꼭 필요한 경우는 집계 규칙·세그먼트 키·기간을 바꿀 때뿐입니다.
+두 모드는 `BasePanel(panel, segment_meta, external)`에서 만나고, 그 뒤는 같은 코드를 탑니다. 커밋 패널을 기초 열에서 원천 경로 행 순서로 다시 계산하면 383열이 모두 재현됩니다(`tests/test_golden_panel.py`). 운영 경로의 (segment_id, month) 정렬에서는 v1 rolling 피처만 값이 다릅니다(아래 '실행 기록과 버전' 참고). 원천이 꼭 필요한 경우는 집계 규칙·세그먼트 키·기간을 바꿀 때뿐입니다.
 
 패널 모드의 차이: 딥러닝 순유입 예측을 읽지 않고, 입력 패널과 같은 경로에는 패널을 다시 쓰지 않으며(`--overwrite_panel`로 허용), `--external_dir`는 FX 레짐의 일별 환율 파일에만 씁니다.
 
