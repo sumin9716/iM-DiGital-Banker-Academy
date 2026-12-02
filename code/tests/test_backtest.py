@@ -1,6 +1,7 @@
 """평가 행(target_frame), 기준선 예측기, 롤링 원점 백테스트 하네스."""
 
 import importlib.util
+import json
 from pathlib import Path
 
 import lightgbm as lgb
@@ -12,6 +13,7 @@ from imradar.eval.backtest import (
     HARNESS_COLS,
     LABEL_COLS,
     FunctionForecaster,
+    RegistryForecaster,
     forecast_table,
     run_backtest,
     select_models,
@@ -198,6 +200,37 @@ def test_learned_model_plugs_into_harness(target_panel, cfg):
     assert sorted(res.chosen()["kpi"]) == sorted(["예금총잔액", "순유입"])
 
 
+class _ColumnModel:
+    """첫 피처 열 값을 그대로 예측으로 내는 스텁."""
+
+    def predict(self, X):
+        return X.iloc[:, 0].to_numpy(dtype="float64")
+
+
+def test_registry_forecaster_uses_trained_models_and_blocks_in_sample_windows(target_panel):
+    from imradar.models.forecast_lgbm import ForecastModel
+
+    def fm(col, h):
+        return ForecastModel(kpi=col, horizon=h, feature_cols=[col], categorical_cols=[], model=_ColumnModel())
+
+    registry = {
+        ("예금총잔액", 1): {"type": "lgbm", "model": fm("log1p_예금총잔액", 1)},
+        ("예금총잔액", 2): fm("log1p_예금총잔액", 2),
+    }
+    tasks = [Task("예금총잔액", "log1p_예금총잔액", 1), Task("예금총잔액", "log1p_예금총잔액", 2)]
+    reg = RegistryForecaster("committed", registry, trained_through="2023-03")
+    table = forecast_table(target_panel, [Persistence(), reg], tasks=tasks[:1], train_ends=["2023-03", "2023-06"])
+    got = table[table.model == "committed"].reset_index(drop=True)
+    want = table[table.model == "persistence"].reset_index(drop=True)
+    np.testing.assert_allclose(got["y_pred_t"], want["y_pred_t"])
+    # h=2 모델은 2023-03까지 학습했으므로 라벨이 2023-05까지: 2023-04 원점 평가는 표본 내
+    with pytest.raises(ValueError, match="표본 내"):
+        forecast_table(target_panel, [reg], tasks=tasks[1:], train_ends=["2023-03"])
+    assert len(forecast_table(target_panel, [reg], tasks=tasks[1:], train_ends=["2023-04"]))
+    with pytest.raises(KeyError):
+        forecast_table(target_panel, [reg], tasks=[Task("순유입", "slog1p_순유입", 1)], train_ends=["2023-06"])
+
+
 def _metric_rows(model_wapes, base_wapes):
     rows = []
     for i, (m, b) in enumerate(zip(model_wapes, base_wapes)):
@@ -241,9 +274,17 @@ def test_backtest_script_writes_tables(target_panel, tmp_path):
             "--horizons", "1,2", "--save_predictions"]
     _load_script().main(argv)
     for name in ("backtest_windows.csv", "backtest_pooled.csv", "backtest_selection.csv", "backtest_fits.csv",
-                 "backtest_predictions.parquet", "backtest_config.json"):
+                 "backtest_predictions.parquet", "backtest_config.json", "backtest_summary.json"):
         assert (out / name).exists(), name
     sel = pd.read_csv(out / "backtest_selection.csv")
     assert sel.groupby(["kpi", "horizon"])["chosen"].sum().eq(1).all()
+    # CSV는 저장소에서 무시되므로 커밋할 요약은 JSON(NaN은 null)
+    summary = json.loads((out / "backtest_summary.json").read_text(encoding="utf-8"))
+    assert summary["config"]["train_ends"] == ["2023-03", "2023-06"]
+    assert {r["subset"] for r in summary["pooled"]} == {"all", "obs", "pos"}
+    assert {r["train_end"] for r in summary["windows"]} == {"2023-03", "2023-06"}
+    chosen = [(r["kpi"], r["horizon"]) for r in summary["selection"] if r["chosen"]]
+    assert sorted(chosen) == sorted(set(chosen)) and len(chosen) == 2 * 2
+    assert {"wape", "wape_naive", "skill", "sum_ratio", "medae_log", "win_rate"} <= set(summary["pooled"][0])
     with pytest.raises(SystemExit, match="후보"):
         _load_script().main(argv + ["--candidates", "persistence,nope"])

@@ -62,11 +62,11 @@
 
 **롤링 원점 백테스트** (`backtest.run_backtest(panel, candidates, ...)`, CLI `scripts/backtest_models.py`)
 - 학습 종료월 `train_ends`(기본 2023-09, 2023-12, 2024-03, 2024-06)마다 후보를 학습하고 직후 `window`(기본 3)개월을 원점월로 평가. 학습 행은 원점월 ≤ 학습 종료, 라벨 월 ≤ 학습 종료 + 1개월(h>1 엠바고).
-- 후보: `name`, `fit(train, task)`, `predict(frame, task)` → 학습 대상 척도 예측(`output_scale = "raw"`면 원 척도). `train`·`frame`은 평가 행이고 `frame`에서는 `LABEL_COLS`(`y_true`, `y_true_raw`, `cc_true`)를 뺍니다. 하네스 열은 피처로 쓰면 안 되며, `frames.feature_columns(frame, target_col, categorical_cols)`로 고르면 빠집니다. `task`는 `Task(kpi, target_col, horizon)`. 함수 `fn(train, frame, task)`는 `FunctionForecaster(name, fn)`로 감쌉니다. 기준선: `baselines.Persistence`, `baselines.SeasonalNaive`.
+- 후보: `name`, `fit(train, task)`, `predict(frame, task)` → 학습 대상 척도 예측(`output_scale = "raw"`면 원 척도). `train`·`frame`은 평가 행이고 `frame`에서는 `LABEL_COLS`(`y_true`, `y_true_raw`, `cc_true`)를 뺍니다. 하네스 열은 피처로 쓰면 안 되며, `frames.feature_columns(frame, target_col, categorical_cols)`로 고르면 빠집니다. `task`는 `Task(kpi, target_col, horizon)`. 함수 `fn(train, frame, task)`는 `FunctionForecaster(name, fn)`로 감쌉니다. 기준선: `baselines.Persistence`, `baselines.SeasonalNaive`. 이미 학습된 모델(`ModelRegistry`, 예: 커밋 pkl)은 `RegistryForecaster(name, registry, trained_through)`로 넣습니다. 다시 학습하지 않으며, `trained_through`(모델 학습 행의 마지막 원점월)를 주면 학습 라벨(`trained_through + h`)이 평가 첫 원점월보다 뒤인 창에서 멈춥니다.
 - `forecast_table` — 원점월별 예측 테이블(`TABLE_COLS`): `model`, `kpi`, `target_col`, `horizon`, `train_end`, `segment_id`, `month`(원점월 t), `target_month`(t+h), `y_now`·`y_true`·`y_pred`(원 척도), `*_t`(학습 대상 척도), `cc_now`, `cc_true`. 경보·추천 백테스트도 이 표에서 시작합니다.
 - `score_table` — 창별(`model, kpi, horizon, train_end`)·통합(`model, kpi, horizon`) 지표 블록, 긴 형식(`subset` = `all`/`obs`/`pos`).
 - `select_models` — KPI × horizon마다 통합 WAPE가 가장 낮은 기준선을 기준(`ref_model`)으로 두고, 학습 모델은 통합 WAPE가 기준보다 낮고 공통 창의 과반에서 기준보다 낮을 때만 `eligible`. `chosen`은 eligible 중 통합 WAPE가 가장 낮은 모델, 없으면 기준입니다.
-- 출력: `backtest_windows.csv`, `backtest_pooled.csv`, `backtest_selection.csv`, `backtest_fits.csv`(학습·평가 행 수와 월 범위), `backtest_config.json`, `--save_predictions`면 `backtest_predictions.parquet`.
+- 출력: `backtest_windows.csv`, `backtest_pooled.csv`, `backtest_selection.csv`, `backtest_fits.csv`(학습·평가 행 수와 월 범위), `backtest_config.json`, `backtest_summary.json`(설정, 부분집합별 통합 지표, 전체 행 창별 지표, 선택표. 루트 `.gitignore`가 CSV를 무시하므로 커밋할 결과는 이 파일), `--save_predictions`면 `backtest_predictions.parquet`.
 
 ## 실행 기록과 버전
 

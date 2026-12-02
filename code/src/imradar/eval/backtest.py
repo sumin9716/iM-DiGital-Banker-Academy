@@ -4,7 +4,7 @@
 - 엠바고: 학습 행은 원점월 <= train_end 이고 라벨 월(t+h) <= train_end + 1개월. h=1이면 원점월 <= train_end와 같다.
 - 예측기: name, fit(train, task), predict(frame, task) -> 학습 대상 척도 예측(output_scale="raw"면 원 척도).
   train/frame은 target_frame 행(패널 열 + HARNESS_COLS)이고, frame에서는 LABEL_COLS를 뺀다.
-  함수 fn(train, frame, task)는 FunctionForecaster로 감싼다.
+  함수 fn(train, frame, task)는 FunctionForecaster로, 이미 학습된 모델 레지스트리는 RegistryForecaster로 감싼다.
 - 기준선(지속성·계절 나이브)도 같은 후보로 넣어 KPI × horizon별 선택에서 뽑힐 수 있다.
 
 forecast_table은 원점월별 예측 테이블(경보·추천 백테스트도 이 표를 쓴다), score_table은 창별·통합 지표,
@@ -36,8 +36,8 @@ from imradar.features.kpi import inverse_target_col
 
 __all__ = [
     "DEFAULT_TRAIN_ENDS", "DEFAULT_WINDOW", "DEFAULT_BASELINES", "HARNESS_COLS", "LABEL_COLS", "TABLE_COLS",
-    "BacktestResult", "Forecaster", "FunctionForecaster", "as_forecaster", "forecast_table", "run_backtest",
-    "score_table", "select_models", "split_origin",
+    "BacktestResult", "Forecaster", "FunctionForecaster", "RegistryForecaster", "as_forecaster", "forecast_table",
+    "run_backtest", "score_table", "select_models", "split_origin",
 ]
 
 DEFAULT_TRAIN_ENDS = ("2023-09", "2023-12", "2024-03", "2024-06")
@@ -45,6 +45,8 @@ DEFAULT_WINDOW = 3
 DEFAULT_BASELINES = tuple(BASELINES)
 WINDOW_KEYS = ("model", "kpi", "horizon", "train_end")
 POOLED_KEYS = ("model", "kpi", "horizon")
+# 요약 JSON에 남기는 지표
+SUMMARY_KEYS = ("n", "r2", "skill", "wape", "wape_naive", "sum_ratio", "medae_log", "medae_log_naive", "win_rate")
 
 # 예측 테이블 열. y_now/y_true/y_pred는 원 척도(백만원), *_t는 학습 대상 척도. month는 원점월 t, target_month는 t+h.
 TABLE_COLS = (
@@ -79,6 +81,42 @@ class FunctionForecaster:
 
     def predict(self, frame: pd.DataFrame, task: Task) -> np.ndarray:
         return self.fn(self._train, frame, task)
+
+
+class RegistryForecaster:
+    """학습이 끝난 모델((kpi, h) → {'type', 'model'} 또는 ForecastModel)을 후보로 쓴다. fit은 하지 않는다.
+
+    trained_through: 모델 학습 행의 마지막 원점월. 주면 학습 라벨(trained_through + h)이 평가 첫 원점월보다
+    뒤인 창에서 멈춘다(표본 내 평가 방지). 모르면 None이고, 그때는 호출자가 학습 구간을 확인한다.
+    """
+
+    output_scale = "target"
+
+    def __init__(self, name: str, registry: Dict, trained_through=None):
+        self.name = name
+        self.registry = registry
+        self.trained_through = to_month(trained_through) if trained_through is not None else None
+
+    def fit(self, train: pd.DataFrame, task: Task) -> "RegistryForecaster":
+        return self
+
+    def predict(self, frame: pd.DataFrame, task: Task) -> np.ndarray:
+        from imradar.pipelines.forecasting import predict_model
+
+        entry = self.registry.get((task.kpi, task.horizon))
+        if entry is None:
+            raise KeyError(f"{self.name}: ({task.kpi}, h={task.horizon}) 모델이 없습니다")
+        if not isinstance(entry, dict):
+            entry = {"type": "lgbm", "model": entry}
+        if self.trained_through is not None and len(frame):
+            label_max = self.trained_through + pd.DateOffset(months=task.horizon)
+            first = frame["month"].min()
+            if label_max > first:
+                raise ValueError(
+                    f"{self.name}: {task.kpi} h={task.horizon} 모델의 학습 라벨({label_max:%Y-%m})이 "
+                    f"평가 원점월({first:%Y-%m})보다 뒤입니다(표본 내 평가)"
+                )
+        return predict_model(entry, frame)
 
 
 def as_forecaster(obj) -> Forecaster:
@@ -259,8 +297,20 @@ class BacktestResult:
         """KPI × horizon별 선택된 후보 한 행."""
         return self.selection[self.selection["chosen"]].reset_index(drop=True)
 
+    def summary(self) -> Dict[str, Any]:
+        """커밋용 요약: 설정, 통합 지표(부분집합별 SUMMARY_KEYS), 창별 지표(전체 행), 선택표."""
+        pooled = self.pooled[["subset", *POOLED_KEYS, *SUMMARY_KEYS]]
+        windows = self.windows[self.windows["subset"] == "all"][["subset", *WINDOW_KEYS, *SUMMARY_KEYS]]
+        return {
+            "config": self.config,
+            "pooled": _records(pooled),
+            "windows": _records(windows),
+            "selection": _records(self.selection),
+        }
+
     def save(self, out_dir, predictions: bool = False) -> Dict[str, Path]:
-        """backtest_{windows,pooled,selection,fits}.csv와 backtest_config.json(선택: 예측 테이블 parquet)."""
+        """backtest_{windows,pooled,selection,fits}.csv, backtest_config.json, backtest_summary.json
+        (선택: 예측 테이블 parquet). 루트 .gitignore가 CSV를 무시하므로 커밋할 결과는 요약 JSON이다."""
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
         paths: Dict[str, Path] = {}
@@ -272,7 +322,28 @@ class BacktestResult:
             self.predictions.to_parquet(paths["predictions"], index=False)
         paths["config"] = out / "backtest_config.json"
         paths["config"].write_text(json.dumps(self.config, ensure_ascii=False, indent=2), encoding="utf-8")
+        paths["summary"] = out / "backtest_summary.json"
+        paths["summary"].write_text(json.dumps(self.summary(), ensure_ascii=False, indent=1), encoding="utf-8")
         return paths
+
+
+def _records(df: pd.DataFrame) -> List[Dict[str, Any]]:
+    """JSON용 행 목록: 월은 'YYYY-MM', NaN은 None, 실수는 소수 6자리."""
+    out = []
+    for rec in df.to_dict("records"):
+        row = {}
+        for k, v in rec.items():
+            if isinstance(v, pd.Timestamp):
+                v = v.strftime("%Y-%m")
+            elif isinstance(v, (bool, np.bool_)):
+                v = bool(v)
+            elif isinstance(v, (int, np.integer)):
+                v = int(v)
+            elif isinstance(v, (float, np.floating)):
+                v = None if not np.isfinite(v) else round(float(v), 6)
+            row[k] = v
+        out.append(row)
+    return out
 
 
 def run_backtest(

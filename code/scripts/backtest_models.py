@@ -3,7 +3,8 @@
 python scripts/backtest_models.py --out_dir <폴더>
   학습 종료 2023-09·2023-12·2024-03·2024-06, 각 직후 3개월 평가, KPI 6개 × h=1~3, 후보는 지속성·계절 나이브.
 출력: backtest_windows.csv(창별), backtest_pooled.csv(창 통합), backtest_selection.csv(KPI × h 선택),
-backtest_fits.csv(학습·평가 행 범위), backtest_config.json, (--save_predictions) backtest_predictions.parquet
+backtest_fits.csv(학습·평가 행 범위), backtest_config.json, backtest_summary.json(커밋용 요약),
+(--save_predictions) backtest_predictions.parquet
 """
 
 from __future__ import annotations
