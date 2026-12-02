@@ -25,7 +25,7 @@ from imradar.pipelines.build_panel import (
     resolve_external_dir,
 )
 from imradar.models.selection import MODEL_REGISTRY_NAME
-from imradar.pipelines.forecasting import TrainResult, model_label, predict_next, train_models
+from imradar.pipelines.forecasting import TrainResult, forecasts_wide, model_label, predict_next, train_models
 from imradar.pipelines.fx import FxResult, build_fx
 from imradar.pipelines.manifest import RunManifest
 from imradar.pipelines.render import RenderInputs, render_outputs
@@ -63,7 +63,8 @@ class MvpResult:
     features: FeaturePanel
     train: TrainResult
     month: pd.Timestamp
-    forecasts: pd.DataFrame
+    forecasts: pd.DataFrame  # 긴 형식(forecasting.FORECAST_COLS)
+    forecasts_wide: pd.DataFrame  # segment_id, pred_month, KPI 열
     alerts: pd.DataFrame
     watchlist: pd.DataFrame
     drivers: pd.DataFrame
@@ -188,9 +189,11 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
 
     # [7] 다음 1~3개월 예측(운영 모델)
     print(f"[7/8] Forecast next horizons from last observed month={last_month.date()}")
-    fc = predict_next(panel_fe, tr.prod, fp.model_targets, cfg)
-    if not fc.empty:
-        print(f"Saved next forecasts: {manifest.write_csv(fc, os.path.join('forecasts', 'segment_forecasts_next.csv'))}")
+    # 긴 형식(FORECAST_COLS, 당월 관측 세그먼트만)으로 저장하고, 추천·대시보드에는 KPI 열 형식으로 넘긴다
+    fc_long = predict_next(panel_fe, tr.prod, fp.model_targets, cfg, base_month=last_month)
+    if not fc_long.empty:
+        print(f"Saved next forecasts: {manifest.write_csv(fc_long, os.path.join('forecasts', 'segment_forecasts_next.csv'))}")
+    fc = forecasts_wide(fc_long)
 
     # 마지막 달 경보·워치리스트·설명. 경보 대상 월의 라벨을 보지 않은 as-of 모델(기준선이면 기준선)을 쓴다
     alerts = score_alerts_for_month(panel_fe, tr.asof, fp.model_targets, last_month)
@@ -242,6 +245,6 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
     )
     print("DONE.")
     return MvpResult(
-        features=fp, train=tr, month=last_month, forecasts=fc, alerts=alerts, watchlist=watchlist,
-        drivers=drivers, actions=actions, enhanced_actions=enhanced, fx=fx, manifest=manifest,
+        features=fp, train=tr, month=last_month, forecasts=fc_long, forecasts_wide=fc, alerts=alerts,
+        watchlist=watchlist, drivers=drivers, actions=actions, enhanced_actions=enhanced, fx=fx, manifest=manifest,
     )

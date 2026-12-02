@@ -26,6 +26,7 @@ import pandas as pd
 
 from imradar.config import RadarConfig
 from imradar.eval.frames import evaluate_predictions, shift_months
+from imradar.features.eligibility import restrict_to_observed
 from imradar.features.kpi import inverse_target_col
 from imradar.features.version import FEATURE_VERSION, check_model_feature_cols, check_model_feature_version
 from imradar.models.forecast_lgbm import ForecastModel, predict_with_model, train_lgbm_forecast
@@ -37,6 +38,8 @@ ModelRegistry = Dict[Tuple[str, int], ModelEntry]
 
 BASELINE_TYPES = ("naive", "seasonal_naive")
 ROLES = ("eval", "asof", "prod")
+# 다음 달 예측 출력(긴 형식). base_month는 예측 기준월(패널 마지막 달), target_month = base_month + horizon
+FORECAST_COLS = ["segment_id", "base_month", "target_month", "horizon", "kpi", "pred", "model_type"]
 
 
 @dataclass
@@ -300,32 +303,47 @@ def predict_next(
     registry: ModelRegistry,
     model_targets: Dict[str, str],
     cfg: RadarConfig,
+    *,
+    base_month: Optional[pd.Timestamp] = None,
+    observed_only: bool = True,
 ) -> pd.DataFrame:
-    """패널 마지막 달 행으로 다음 1~3개월을 예측한다(registry에는 TrainResult.prod). 예측은 모델 출력을
-    원 척도로 되돌린 값 그대로다(사후 보정 없음).
+    """base_month(기본 패널 마지막 달) 행으로 다음 1~3개월을 예측한다(registry에는 TrainResult.prod).
 
-    반환: segment_id, pred_month, KPI별 원 단위 예측 열(KPI 이름). pred_month마다 세그먼트 한 행.
+    반환(FORECAST_COLS, 긴 형식): segment_id, base_month, target_month, horizon, kpi, pred(원 단위, 백만원),
+    model_type. observed_only면 base_month에 관측된(고객 > 0) 세그먼트만. 예측은 모델 출력을 원 척도로
+    되돌린 값 그대로다(사후 보정 없음).
     """
-    last_month = panel_fe["month"].max()
-    latest_rows = panel_fe[panel_fe["month"] == last_month]
-    per_kpi = []
+    base_month = pd.Timestamp(base_month) if base_month is not None else panel_fe["month"].max()
+    rows = panel_fe[panel_fe["month"] == base_month]
+    if observed_only:
+        rows = restrict_to_observed(rows, panel_fe, base_month)
+    parts = []
     for kpi in model_targets:
-        frames = []
         for h in cfg.horizons:
             entry = registry.get((kpi, h))
             if entry is None:
                 continue
-            y_hat = predict_model(entry, latest_rows, panel=panel_fe)
-            frames.append(pd.DataFrame({
-                "segment_id": latest_rows["segment_id"].values,
-                "pred_month": month_add(last_month, h),
-                kpi: inverse_target_col(_entry_target_col(entry), y_hat),
+            y_hat = predict_model(entry, rows, panel=panel_fe)
+            parts.append(pd.DataFrame({
+                "segment_id": rows["segment_id"].to_numpy(),
+                "base_month": base_month,
+                "target_month": month_add(base_month, h),
+                "horizon": int(h),
+                "kpi": kpi,
+                "pred": inverse_target_col(_entry_target_col(entry), y_hat),
+                "model_type": model_label(entry),
             }))
-        if frames:
-            per_kpi.append(pd.concat(frames, ignore_index=True))
-    if not per_kpi:
-        return pd.DataFrame()
-    fc = per_kpi[0]
-    for t in per_kpi[1:]:
-        fc = fc.merge(t, on=["segment_id", "pred_month"], how="outer")
-    return fc
+    if not parts:
+        return pd.DataFrame(columns=FORECAST_COLS)
+    return pd.concat(parts, ignore_index=True)[FORECAST_COLS]
+
+
+def forecasts_wide(fc: pd.DataFrame) -> pd.DataFrame:
+    """긴 형식 예측 → segment_id, pred_month, KPI별 열(추천·대시보드 입력 형식). 대상 월마다 세그먼트 한 행."""
+    if fc.empty:
+        return pd.DataFrame(columns=["segment_id", "pred_month"])
+    wide = fc.pivot_table(index=["segment_id", "target_month"], columns="kpi", values="pred", aggfunc="first")
+    wide = wide.reset_index().rename(columns={"target_month": "pred_month"})
+    wide.columns.name = None
+    kpis = [k for k in dict.fromkeys(fc["kpi"]) if k in wide.columns]
+    return wide[["segment_id", "pred_month", *kpis]].sort_values(["pred_month", "segment_id"]).reset_index(drop=True)

@@ -94,6 +94,15 @@ def test_raw_run_writes_manifest_and_panel_meta(raw_ext_run):
     assert "models/model_registry.json" in outputs
     assert m["models"]["types"]["예금총잔액_h1"] == "naive" and m["models"]["types"]["카드총사용_h1"] == "lgbm_delta_log"
     assert m["models"]["alert_month"] == res.month.strftime("%Y-%m")
+    # 다음 달 예측: 긴 형식, 당월 관측 세그먼트만, horizon은 열
+    fc = pd.read_csv(Path(out_dir) / "forecasts" / "segment_forecasts_next.csv")
+    assert fc.columns.tolist() == ["segment_id", "base_month", "target_month", "horizon", "kpi", "pred", "model_type"]
+    panel = res.features.panel_fe
+    observed = set(panel.loc[(panel.month == res.month) & (panel.is_observed == 1), "segment_id"])
+    assert set(fc["segment_id"]) == observed
+    assert not fc.duplicated(["segment_id", "kpi", "horizon"]).any()
+    types = fc.drop_duplicates(["kpi", "horizon"]).set_index(["kpi", "horizon"])["model_type"]
+    assert types[("예금총잔액", 1)] == "naive" and types[("디지털거래금액", 1)] == "lgbm_delta_raw_l1"
     assert m["stale_outputs"] == []
     assert res.fx is not None and res.fx.regime.source == "external"
     assert (Path(out_dir) / "segment_panel.meta.json").exists()

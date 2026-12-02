@@ -11,7 +11,9 @@ from imradar.config import RadarConfig
 from imradar.models.forecast_lgbm import ForecastModel
 from imradar.models.selection import fixed_selection
 from imradar.pipelines.forecasting import (
+    FORECAST_COLS,
     baseline_entry,
+    forecasts_wide,
     model_path,
     predict_for_month,
     predict_model,
@@ -20,6 +22,7 @@ from imradar.pipelines.forecasting import (
 )
 
 M = pd.Timestamp
+TARGETS = {"예금총잔액": "log1p_예금총잔액", "순유입": "slog1p_순유입"}
 
 
 class _Shift:
@@ -40,23 +43,43 @@ def test_predict_next_returns_inverse_of_model_output_without_post_hoc_scaling(t
     # 최근 평균의 30% 미만으로 크게 줄어드는 예측(예전에는 '6개월 평균 x 0.8'로 바꾸고 합계를 늘렸다)
     reg = {("예금총잔액", h): {"type": "lgbm", "model": _fm("log1p_예금총잔액", h, -3.0)} for h in (1, 2, 3)}
     reg[("순유입", 1)] = {"type": "lgbm", "model": _fm("slog1p_순유입", 1, 0.5)}
-    fc = predict_next(target_panel, reg, {"예금총잔액": "log1p_예금총잔액", "순유입": "slog1p_순유입"}, RadarConfig())
+    fc = predict_next(target_panel, reg, TARGETS, RadarConfig(), observed_only=False)
     last = target_panel[target_panel.month == target_panel.month.max()].set_index("segment_id")
-    assert list(fc.columns) == ["segment_id", "pred_month", "예금총잔액", "순유입"]
-    assert not fc.duplicated(["segment_id", "pred_month"]).any()
+    assert list(fc.columns) == FORECAST_COLS
+    assert not fc.duplicated(["segment_id", "kpi", "horizon"]).any()
+    assert (fc["base_month"] == M("2024-06-01")).all()
+    months = (fc["target_month"].dt.year - 2024) * 12 + fc["target_month"].dt.month - 6
+    assert (months == fc["horizon"]).all()
+    assert set(fc["model_type"]) == {"lgbm_level_log"}
     for h in (1, 2, 3):
-        got = fc[fc.pred_month == M("2024-06-01") + pd.DateOffset(months=h)].set_index("segment_id")["예금총잔액"]
+        got = fc[(fc.kpi == "예금총잔액") & (fc.horizon == h)].set_index("segment_id")["pred"]
         want = np.expm1(np.maximum(last["log1p_예금총잔액"] - 3.0, 0.0))
         np.testing.assert_allclose(got.loc[want.index], want)
-    got = fc[fc.pred_month == M("2024-07-01")].set_index("segment_id")["순유입"]
+    got = fc[fc.kpi == "순유입"].set_index("segment_id")["pred"]
     y = last["slog1p_순유입"] + 0.5
     np.testing.assert_allclose(got.loc[y.index], np.sign(y) * np.expm1(np.abs(y)))
-    assert fc.loc[fc.pred_month > M("2024-07-01"), "순유입"].isna().all()
+    assert set(fc.loc[fc.kpi == "순유입", "horizon"]) == {1}
+
+
+def test_predict_next_keeps_only_segments_observed_in_base_month(target_panel):
+    reg = {("예금총잔액", 1): baseline_entry("naive", "예금총잔액", "log1p_예금총잔액", 1),
+           ("예금총잔액", 3): baseline_entry("seasonal_naive", "예금총잔액", "log1p_예금총잔액", 3)}
+    # 2023-06 기준: s2는 2023-05~07 고객 0(미관측)
+    fc = predict_next(target_panel, reg, TARGETS, RadarConfig(), base_month=M("2023-06-01"))
+    assert set(fc["segment_id"]) == {"s0", "s1", "s3", "s4", "s5"}
+    assert set(fc["model_type"]) == {"naive", "seasonal_naive"}
+    s0 = fc[fc.segment_id == "s0"].set_index("horizon")
+    assert s0.loc[1, "pred"] == pytest.approx(_val(target_panel, "s0", "2023-06-01", "예금총잔액"))
+    assert s0.loc[3, "pred"] == pytest.approx(_val(target_panel, "s0", "2022-09-01", "예금총잔액"))
+    assert s0.loc[3, "target_month"] == M("2023-09-01")
+    wide = forecasts_wide(fc)
+    assert list(wide.columns) == ["segment_id", "pred_month", "예금총잔액"]
+    assert len(wide) == 5 * 2 and not wide.duplicated(["segment_id", "pred_month"]).any()
+    assert forecasts_wide(fc.iloc[0:0]).columns.tolist() == ["segment_id", "pred_month"]
 
 
 # --- 기준선 레지스트리 타입과 모델 세 벌 ---
 
-TARGETS = {"예금총잔액": "log1p_예금총잔액", "순유입": "slog1p_순유입"}
 LIGHT = RadarConfig(lgbm_n_estimators=10, lgbm_num_leaves=4, lgbm_min_child_samples=3, lgbm_n_jobs=1,
                     lgbm_tree_checkpoints=(5, 10))
 
