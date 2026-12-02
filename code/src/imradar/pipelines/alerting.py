@@ -9,19 +9,21 @@ from __future__ import annotations
 
 from typing import Dict, Iterable, List, Optional
 
+import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
+from imradar.eval.baselines import BASELINES
 from imradar.explain.lgbm_contrib import driver_sentence, local_feature_contrib
 from imradar.features.eligibility import activity_frame
 from imradar.features.kpi import inverse_target_transform
 from imradar.models.residual_alerts import ALERT_INPUT_COLS, COUNT_COLS, build_watchlist, score_alerts
 from imradar.pipelines.forecasting import ModelRegistry, as_lgbm_forecast, predict_model
-from imradar.utils import month_add
+from imradar.utils import month_add, safe_float
 
 ALERT_KPIS = ("예금총잔액", "대출총잔액", "카드총사용", "디지털거래금액")
 
-DRIVER_COLS = ["month", "segment_id", "kpi", "alert_type", "residual_pct", "driver"]
+DRIVER_COLS = ["month", "segment_id", "kpi", "alert_type", "residual_pct", "driver_kind", "driver"]
 
 
 def predict_for_month(
@@ -129,109 +131,74 @@ def build_watchlist_for_month(alerts: pd.DataFrame, segment_meta: pd.DataFrame, 
     return build_watchlist(alerts, top_n=top_n).merge(segment_meta, on="segment_id", how="left")
 
 
-def _select_with_diversity(df: pd.DataFrame, n: int = 30, ascending: bool = True, max_per_ind: int = 3) -> pd.DataFrame:
-    """잔차율 순으로 고르되 업종당 max_per_ind건까지만."""
-    if df.empty:
-        return pd.DataFrame()
-    df = df.sort_values("residual_pct", ascending=ascending)
-    selected = []
-    ind_counts: Dict[str, int] = {}
-    for _, row in df.iterrows():
-        ind = row["_industry"]
-        cnt = ind_counts.get(ind, 0)
-        if cnt < max_per_ind:
-            selected.append(row)
-            ind_counts[ind] = cnt + 1
-        if len(selected) >= n:
-            break
-    return pd.DataFrame(selected)
+def _pct(new: float, old: float) -> str:
+    return f"{(new / old - 1) * 100:+.0f}%"
 
 
-def _driver_row(model_entry, kpi_target: str, row_df: pd.DataFrame, month, seg, kpi, alert_type, residual_pct):
-    fm_explain = as_lgbm_forecast(model_entry, kpi_target, 1)
-    if fm_explain is None:
+def change_sentence(prev_actual, actual, prev_customers, customers) -> str:
+    """전월 대비 실제 변화를 고객 수 변화와 고객당 금액 변화로 나눈 한 줄(백만원)."""
+    prev_actual, actual = safe_float(prev_actual, np.nan), safe_float(actual, np.nan)
+    pcc, cc = safe_float(prev_customers, np.nan), safe_float(customers, np.nan)
+    if np.isnan(prev_actual) or np.isnan(actual) or np.isnan(pcc) or np.isnan(cc):
+        return "전월 값 없음"
+    if pcc <= 0:
+        return f"전월 고객 없음 → 당월 {actual:,.1f}백만원(고객 {cc:.0f}명, 신규 관측)"
+    if prev_actual <= 0:
+        return f"전월 0 → 당월 {actual:,.1f}백만원(고객 {pcc:.0f}→{cc:.0f}명)"
+    head = f"전월 대비 {_pct(actual, prev_actual)}: 고객 {pcc:.0f}→{cc:.0f}명({_pct(cc, pcc)})"
+    if cc <= 0:
+        return head
+    return f"{head}, 고객당 {prev_actual / pcc:,.1f}→{actual / cc:,.1f}백만원({_pct(actual / cc, prev_actual / pcc)})"
+
+
+def _contrib_sentence(entry, kpi_target: str, row_df: pd.DataFrame) -> Optional[str]:
+    fm = as_lgbm_forecast(entry, kpi_target, 1)
+    if fm is None or row_df.shape[0] != 1:
         return None
-    contrib = local_feature_contrib(fm_explain, row_df, top_k=8)
-    return {
-        "month": month,
-        "segment_id": seg,
-        "kpi": kpi,
-        "alert_type": alert_type,
-        "residual_pct": residual_pct,
-        "driver": driver_sentence(contrib),
-    }
+    return driver_sentence(local_feature_contrib(fm, row_df, top_k=8))
 
 
 def build_drivers(
-    alerts: pd.DataFrame,
     watchlist: pd.DataFrame,
     panel_fe: pd.DataFrame,
     registry: ModelRegistry,
     model_targets: Dict[str, str],
     month: pd.Timestamp,
-    kpis: Iterable[str] = ALERT_KPIS,
 ) -> pd.DataFrame:
-    """경보 세그먼트의 예측 피처 기여도 문장(DRIVER_COLS).
+    """워치리스트 행마다 (segment_id, kpi) 설명 한 줄(DRIVER_COLS).
 
-    KPI별 DROP·SPIKE 상위 30건(업종당 3건)과, 그 밖의 워치리스트 상위 50건 세그먼트를 설명한다.
-    설명은 예측 기준월(month - 1) 행의 1개월 모델 기여도다.
+    - driver_kind = "contrib": 그 KPI 예측에 학습 모델을 썼으면 그 모델(1개월)의 예측 기준월(month - 1) 행
+      피처 기여도 문장(예측 근거. 잔차의 원인은 아님).
+    - driver_kind = "mom_change": 기준선 예측기(지속성 등)거나 기여도를 낼 모델이 없으면 전월 대비 실제 변화를
+      고객 수와 고객당 금액으로 나눈 한 줄(change_sentence).
     """
-    if alerts.empty:
-        return pd.DataFrame()
+    if watchlist is None or watchlist.empty:
+        return pd.DataFrame(columns=DRIVER_COLS)
     prev_rows = panel_fe[panel_fe["month"] == month_add(month, -1)]
     rows: List[dict] = []
+    for _, w in watchlist.iterrows():
+        seg, kpi = w["segment_id"], w["kpi"]
+        text, kind = None, "contrib"
+        entry = registry.get((kpi, 1))
+        if entry is not None and w.get("model") not in BASELINES:
+            text = _contrib_sentence(entry, model_targets.get(kpi, kpi), prev_rows[prev_rows["segment_id"] == seg])
+        if text is None:
+            text, kind = change_sentence(
+                w.get("prev_actual"), w.get("actual"), w.get("prev_customer_count"), w.get("customer_count")
+            ), "mom_change"
+        rows.append({
+            "month": month, "segment_id": seg, "kpi": kpi, "alert_type": w.get("alert_type"),
+            "residual_pct": w.get("residual_pct"), "driver_kind": kind, "driver": text,
+        })
+    return pd.DataFrame(rows, columns=DRIVER_COLS)
 
-    for kpi in kpis:
-        if kpi not in model_targets:
-            continue
-        model_entry = registry.get((kpi, 1))
-        if model_entry is None:
-            continue
-        kpi_alerts = alerts[alerts["kpi"] == kpi]
-        alerts_bad = kpi_alerts[kpi_alerts["alert_type"] != "NORMAL"].copy()
-        if alerts_bad.empty:
-            continue
-        alerts_bad["_industry"] = alerts_bad["segment_id"].apply(
-            lambda x: x.split("|")[0] if isinstance(x, str) and "|" in x else x
-        )
-        top_drop = _select_with_diversity(alerts_bad[alerts_bad["alert_type"] == "DROP"], n=30, ascending=True)
-        top_spike = _select_with_diversity(alerts_bad[alerts_bad["alert_type"] == "SPIKE"], n=30, ascending=False)
-        top_bad = pd.concat([top_drop, top_spike], ignore_index=True)
 
-        for _, arow in top_bad.iterrows():
-            seg = arow["segment_id"]
-            row_df = prev_rows[prev_rows["segment_id"] == seg].head(1)
-            if row_df.shape[0] != 1:
-                continue
-            drv = _driver_row(
-                model_entry, model_targets[kpi], row_df, month, seg, kpi, arow["alert_type"], arow["residual_pct"]
-            )
-            if drv is not None:
-                rows.append(drv)
-
-    # 워치리스트 상위 세그먼트 중 설명이 없는 것을 해당 KPI 모델로 추가
-    existing = set(r["segment_id"] for r in rows)
-    for _, wrow in watchlist.head(50).iterrows():
-        seg = wrow["segment_id"]
-        kpi = wrow.get("kpi", "예금총잔액")
-        if seg in existing:
-            continue
-        model_entry = registry.get((kpi, 1))
-        if model_entry is None:
-            continue
-        row_df = prev_rows[prev_rows["segment_id"] == seg].head(1)
-        if row_df.shape[0] != 1:
-            continue
-        try:
-            drv = _driver_row(
-                model_entry, model_targets.get(kpi, kpi), row_df, month, seg, kpi,
-                wrow.get("alert_type", ""), wrow.get("residual_pct", 0),
-            )
-            if drv is None:
-                continue
-            rows.append(drv)
-            existing.add(seg)
-        except Exception as e:
-            print(f"     드라이버 생성 건너뜀 ({seg}, {kpi}): {e}")
-
-    return pd.DataFrame(rows) if rows else pd.DataFrame()
+def attach_drivers(watchlist: pd.DataFrame, drivers: pd.DataFrame) -> pd.DataFrame:
+    """워치리스트에 (segment_id, kpi)로 driver_kind, driver_summary 열을 붙인다(행 순서 유지)."""
+    if watchlist is None or watchlist.empty:
+        return watchlist
+    if drivers is None or drivers.empty:
+        return watchlist.assign(driver_kind=None, driver_summary=None)
+    d = drivers[["segment_id", "kpi", "driver_kind", "driver"]].drop_duplicates(["segment_id", "kpi"])
+    w = watchlist.drop(columns=[c for c in ("driver_kind", "driver_summary") if c in watchlist.columns])
+    return w.merge(d.rename(columns={"driver": "driver_summary"}), on=["segment_id", "kpi"], how="left")

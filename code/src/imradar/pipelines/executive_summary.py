@@ -49,6 +49,17 @@ def generate_sparkline_svg(values: List[float], width: int = 80, height: int = 2
     </svg>'''
 
 
+def driver_text_for(drivers: Optional[pd.DataFrame], seg_id, kpi) -> str:
+    """경보 (세그먼트, KPI)의 설명 문장. 다른 KPI의 설명을 붙이지 않는다."""
+    if drivers is None or drivers.empty or "segment_id" not in drivers.columns:
+        return ""
+    m = drivers["segment_id"] == seg_id
+    if "kpi" in drivers.columns:
+        m &= drivers["kpi"] == kpi
+    hit = drivers[m]
+    return "" if hit.empty else str(hit.iloc[0].get("driver", ""))
+
+
 def generate_executive_summary_html(
     panel: pd.DataFrame,
     forecasts: pd.DataFrame,
@@ -510,7 +521,7 @@ def generate_executive_summary_html(
                     <th>경보</th>
                     <th>KPI</th>
                     <th>잔차%</th>
-                    <th>원인 요약</th>
+                    <th>예측 근거</th>
                     <th>추천 액션</th>
                 </tr>
 """)
@@ -526,11 +537,7 @@ def generate_executive_summary_html(
             badge_class = "critical" if severity == "CRITICAL" else "high"
 
             # 드라이버 찾기
-            driver_text = "-"
-            if not drivers.empty and "segment_id" in drivers.columns:
-                driver_row = drivers[drivers["segment_id"] == seg_id]
-                if not driver_row.empty:
-                    driver_text = str(driver_row.iloc[0].get("driver", "-"))[:40]
+            driver_text = driver_text_for(drivers, seg_id, kpi)[:40] or "-"
 
             # 경보 유형에 따른 추천 액션
             if alert_type == "DROP":
@@ -765,11 +772,7 @@ def generate_executive_summary_html(
         kpi = risk_card_seg.get("kpi", "")
 
         # 드라이버 찾기
-        driver_text = ""
-        if not drivers.empty:
-            driver_row = drivers[drivers["segment_id"] == seg_id]
-            if not driver_row.empty:
-                driver_text = driver_row.iloc[0].get("driver", "")
+        driver_text = driver_text_for(drivers, seg_id, kpi)
 
         html_parts.append(f"""
         <div class="card">
@@ -796,7 +799,7 @@ def generate_executive_summary_html(
                     </div>
                 </div>
                 <div class="actions-list" style="background: #fef2f2;">
-                    <strong>원인 요약:</strong>
+                    <strong>예측 근거:</strong>
                     <p style="margin: 8px 0; color: #7f1d1d;">{driver_text[:150] if driver_text else '드라이버 정보 없음'}...</p>
                     <strong>추천 액션 (TOP 3):</strong>
                     <ul style="color: #dc2626;">

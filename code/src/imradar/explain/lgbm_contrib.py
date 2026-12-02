@@ -236,19 +236,16 @@ def group_importance_summary(
     return result_df.sort_values("total_importance", ascending=False).reset_index(drop=True)
 
 
-def driver_sentence(contrib_df: pd.DataFrame, max_terms: int = 3) -> str:
+def driver_sentence(contrib_df: pd.DataFrame, max_terms: int = 3, min_share: float = 0.1) -> str:
+    """기여도 표(local_feature_contrib)를 '상승 요인: … / 하락 요인: …' 한 문장으로.
+
+    |기여|가 최대 |기여|의 min_share 미만인 항은 문장에서 뺀다(기여도 표 자체는 그대로).
     """
-    Convert contribution list to a concise Korean driver sentence.
-    
-    Args:
-        contrib_df: Contribution DataFrame
-        max_terms: Maximum number of terms to include
-    
-    Returns:
-        Korean driver explanation sentence
-    """
-    pos = contrib_df[contrib_df["direction"] == "POS"].sort_values("contribution", ascending=False).head(max_terms)
-    neg = contrib_df[contrib_df["direction"] == "NEG"].sort_values("contribution", ascending=True).head(max_terms)
+    c = contrib_df.drop_duplicates("feature")
+    if len(c):
+        c = c[c["contribution"].abs() >= min_share * c["contribution"].abs().max()]
+    pos = c[c["contribution"] > 0].sort_values("contribution", ascending=False).head(max_terms)
+    neg = c[c["contribution"] < 0].sort_values("contribution", ascending=True).head(max_terms)
 
     def _fmt(df: pd.DataFrame) -> str:
         feats = df["feature"].tolist()

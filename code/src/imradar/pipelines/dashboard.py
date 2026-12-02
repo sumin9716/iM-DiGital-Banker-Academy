@@ -171,7 +171,7 @@ def save_watchlist_dashboard(
         if driver_summary:
             html_parts.append(f"""
             <div class='driver'>
-                <b>💬 원인 분석:</b> {driver_summary}
+                <b>💬 예측 근거:</b> {driver_summary}
             </div>
             """)
 

@@ -22,7 +22,7 @@
 | 7 예측 | `forecasting.predict_next(panel_fe, registry, model_targets, cfg, segment_meta=, ...)` | 패널 마지막 달 행 | `forecasts` |
 | 경보 | `alerting.registry_forecast_table(...)` → `alerting.score_alerts_for_month(alert_fc, panel_fe, month, cfg)` | 대상 월 예측 테이블(아래 '경보 입력') | `alerts` |
 | 워치리스트 | `alerting.build_watchlist_for_month(alerts, segment_meta, top_n)` | `alerts` | `watchlist` |
-| 설명 | `alerting.build_drivers(alerts, watchlist, panel_fe, registry, model_targets, month)` | m-1 행 | `drivers` |
+| 설명 | `alerting.build_drivers(watchlist, panel_fe, registry, model_targets, month)` → `alerting.attach_drivers(watchlist, drivers)` | 워치리스트 행, m-1 행 | `drivers`, `watchlist.driver_summary` |
 | 추천 | `actions.next_month_preds` → `recommend_rule_actions`, `recommend_enhanced`, `enrich_with_similarity` | `forecasts`, `alerts` | `actions` 등 |
 | FX | `fx.build_fx(panel_fe, external_dir)` | 일별 환율 파일, 없으면 패널 `usd_krw_*` | `FxResult(regime, scores, summary)` |
 | 8 출력 | `render.render_outputs(RenderInputs, out_dir, manifest)` | 위 결과(메모리) | 대시보드 00~03·05, PDF |
@@ -62,9 +62,9 @@
 - `severity`(DROP·SPIKE만, 그 밖은 비어 있음): |log_ratio| ≥ log 3 `CRITICAL`, ≥ log 2 `HIGH`, ≥ log 1.5 `MEDIUM`, 탐지 임계 이상 `LOW`(`cfg.alert_severity_ratios`). 하락도 같은 배율(1/3, 1/2, 1/1.5)에서 같은 등급입니다.
 - `actual`(= `y_true`), `predicted`(= `y_pred`), `prev_actual`(= `y_prev`), `residual` = 실적 − 예측, `residual_pct` = 잔차 / max(예측, c)(표시용, 예측 0에서도 유한), `impact` = |잔차|(백만원).
 
-**`watchlist`** (`watchlist_alerts.csv`) — `alerts`의 DROP·SPIKE 행을 심각도 → `impact` → `segment_id` → `kpi` 순으로 정렬한 상위 `top_n`건(쿼터 없음, 입력 행 순서와 무관) + `alert_score`(= |log_ratio|, 표시용) + 세그먼트 키 4열.
+**`watchlist`** (`watchlist_alerts.csv`) — `alerts`의 DROP·SPIKE 행을 심각도 → `impact` → `segment_id` → `kpi` 순으로 정렬한 상위 `top_n`건(쿼터 없음, 입력 행 순서와 무관) + `alert_score`(= |log_ratio|, 표시용) + 세그먼트 키 4열 + `driver_kind`·`driver_summary`(`drivers`를 (segment_id, kpi)로 붙인 것).
 
-**`drivers`** (`watchlist_drivers.csv`) — `month`, `segment_id`, `kpi`, `alert_type`, `residual_pct`, `driver`.
+**`drivers`** (`watchlist_drivers.csv`) — 워치리스트 행마다 한 행, 키 (segment_id, kpi): `month`, `segment_id`, `kpi`, `alert_type`, `residual_pct`, `driver_kind`, `driver`. `driver_kind = "contrib"`는 그 KPI에 학습 모델을 썼을 때 그 모델의 1개월 예측 기여도(m-1 행)로 만든 '예측 근거' 문장이고(최대 |기여|의 10% 미만 항은 문장에서 뺌. 잔차의 원인 설명은 아님), `"mom_change"`는 기준선 예측기(경보 입력 `model`이 `persistence`·`seasonal_naive`)거나 기여도를 낼 모델이 없을 때 전월 대비 실제 변화를 고객 수 변화와 고객당 금액 변화로 나눈 한 줄입니다.
 
 **`actions`** (`actions_top.csv`) — `month`, `segment_id`, `action_type`, `title`, `rationale`, `score`, 세그먼트 키 4열. `actions_enhanced.csv`는 `segment_id`, `month`, `action_type`, `title`, `rationale`, `cause_summary`, `score`, `urgency`, `category`.
 

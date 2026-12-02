@@ -78,6 +78,11 @@ def test_raw_run_writes_manifest_and_panel_meta(raw_ext_run):
     assert m["stale_outputs"] == []
     assert res.fx is not None and res.fx.regime.source == "external"
     assert (Path(out_dir) / "segment_panel.meta.json").exists()
+    # 워치리스트 행마다 (segment_id, kpi) 설명이 붙는다
+    if not res.watchlist.empty:
+        assert res.watchlist["driver_summary"].notna().all()
+        keys = res.drivers[["segment_id", "kpi"]].apply(tuple, axis=1)
+        assert list(keys) == list(res.watchlist[["segment_id", "kpi"]].apply(tuple, axis=1))
 
 
 def test_panel_mode_reproduces_raw_mode_outputs(raw_ext_run, tmp_path, monkeypatch):

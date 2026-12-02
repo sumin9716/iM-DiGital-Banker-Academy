@@ -18,6 +18,7 @@ from imradar.data.panel_store import BasePanel, load_base_panel, panel_meta_path
 from imradar.features.version import model_feature_version
 from imradar.pipelines.actions import enrich_with_similarity, next_month_preds, recommend_enhanced, recommend_rule_actions
 from imradar.pipelines.alerting import (
+    attach_drivers,
     build_drivers,
     build_watchlist_for_month,
     registry_forecast_table,
@@ -225,9 +226,10 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
     alert_fc = registry_forecast_table(panel_fe, tr.registry, fp.model_targets, last_month)
     alerts = score_alerts_for_month(alert_fc, panel_fe, last_month, cfg)
     watchlist = build_watchlist_for_month(alerts, fp.segment_meta, top_n=opts.topn_watchlist)
+    drivers = build_drivers(watchlist, panel_fe, tr.registry, fp.model_targets, last_month)
+    watchlist = attach_drivers(watchlist, drivers)
     if not watchlist.empty:
         print(f"Saved watchlist: {manifest.write_csv(watchlist, 'watchlist_alerts.csv')}")
-    drivers = build_drivers(alerts, watchlist, panel_fe, tr.registry, fp.model_targets, last_month)
     if not drivers.empty:
         print(f"Saved drivers: {manifest.write_csv(drivers, 'watchlist_drivers.csv')}")
 
