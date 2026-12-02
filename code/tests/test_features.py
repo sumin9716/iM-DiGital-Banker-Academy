@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from imradar.features.kpi import TARGET_COLS, compute_kpis, inverse_target_transform
+from imradar.features.kpi import TARGET_COLS, compute_kpis, format_util_rate, inverse_target_transform
 from imradar.features.lags import add_change_features, add_lag_features, add_rolling_features
 
 
@@ -32,6 +32,14 @@ def test_channel_shares_are_shares_of_four_channel_total(cfg):
     np.testing.assert_allclose(out["디지털비중"], [40.0 / 100.0, 0.0])
     np.testing.assert_allclose(out["자동이체비중"], [30.0 / 100.0, 0.0])
     # 채널 거래가 모두 0이면 두 비중은 0으로 둔다(관측 여부는 is_observed로 구분)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(0.5, "50%"), (1.0, "100%"), (1.3, "100% 초과"), (5.0, "100% 초과"), (np.nan, "-"), (None, "-")],
+)
+def test_format_util_rate_caps_display_at_100_percent(value, expected):
+    assert format_util_rate(value) == expected
 
 
 def test_target_cols_exist_after_compute_kpis(kpi_panel, cfg):

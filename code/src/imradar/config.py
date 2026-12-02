@@ -109,7 +109,11 @@ class RadarConfig:
     alert_severity_medium: float = 0.20
 
     # Recommendation Thresholds
-    liquidity_stress_util_threshold: float = 0.70
+    # 한도소진율 임계(정의 확인 필요, features/kpi.py 참고)
+    liquidity_stress_util_threshold: float = 0.70  # rules: 이 값 이상 + 순유출
+    enhanced_liquidity_util_threshold: float = 0.60  # enhanced: 이 값 이상이면 발동
+    enhanced_liquidity_util_outflow_threshold: float = 0.40  # enhanced: 순유출이면 이 값 이상에서 발동
+    liquidity_critical_util_threshold: float = 0.80  # enhanced: 긴급도 CRITICAL
     digital_onboard_threshold: float = 0.40
     auto_transfer_threshold: float = 0.15
 

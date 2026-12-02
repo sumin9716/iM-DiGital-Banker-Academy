@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
+from imradar.features.kpi import format_util_rate
 from imradar.utils import safe_float
 
 
@@ -129,7 +130,7 @@ def generate_actions_for_row(
     if util >= liquidity_threshold and net < 0:
         score = (util - liquidity_threshold) * 10.0 * w + sev_w * 3.0
         net_eok = abs(net) / 1e8
-        rationale = f"한도소진율 {util:.0%} + 순유출 {net_eok:,.1f}억원 → 운영자금 압박 가능 → 긴급 한도 리프레시/자금 지원 검토"
+        rationale = f"한도소진율 {format_util_rate(util)} + 순유출 {net_eok:,.1f}억원 → 운영자금 압박 가능 → 긴급 한도 리프레시/자금 지원 검토"
         cand.append(Action(segment_id, month, "LIQUIDITY_STRESS", "🚨 운영자금/한도 긴급 점검", rationale, score))
 
     if d_loan > 0 and pct_loan > 0.05:
@@ -284,7 +285,7 @@ def generate_fx_actions_for_regime(
             cand.append(FXAction(
                 segment_id, month, "FX_IMPORT_FINANCE",
                 "💰 수입결제 자금 지원 (한도 리프레시/운영자금)",
-                f"원화 약세로 수입 결제 부담 증가 예상 → 운영자금 점검 (한도소진율: {util_rate:.0%})",
+                f"원화 약세로 수입 결제 부담 증가 예상 → 운영자금 점검 (한도소진율: {format_util_rate(util_rate)})",
                 score, fx_regime, fx_volatility, priority
             ))
 

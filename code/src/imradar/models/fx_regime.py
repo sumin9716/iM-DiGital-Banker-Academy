@@ -5,6 +5,7 @@ from typing import Optional, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
+from imradar.features.kpi import format_util_rate
 from imradar.utils import safe_float
 
 
@@ -583,7 +584,7 @@ def compute_fx_risk_score(
     util_rate = safe_float(segment_row.get("한도소진율"))
     if util_rate > 0.8:
         stress_score += 30
-        risk_factors.append(f"한도소진율 위험 ({util_rate:.0%})")
+        risk_factors.append(f"한도소진율 위험 ({format_util_rate(util_rate)})")
     elif util_rate > 0.6:
         stress_score += 15
 

@@ -3,6 +3,9 @@
 import numpy as np
 import pandas as pd
 
+from imradar.config import RadarConfig
+from imradar.models.fx_regime import compute_fx_risk_score
+
 from imradar.recommend.enhanced_rules import generate_enhanced_actions
 from imradar.recommend.rules import generate_actions_for_row, generate_fx_actions_for_regime
 
@@ -35,3 +38,33 @@ def test_missing_amounts_are_treated_as_zero():
     assert "LIQUIDITY_STRESS" not in _types(generate_actions_for_row(row, {}, top_k=20))
     fx = generate_fx_actions_for_regime(row, "Uptrend_LowVol", "LowVol")
     assert all(np.isfinite(a.score) for a in fx)
+
+
+def _liquidity(actions):
+    return [a for a in actions if a.action_type == "LIQUIDITY_STRESS"]
+
+
+def test_util_rate_over_100_percent_is_displayed_as_capped():
+    row = _row(한도소진율=3.2, 순유입=-5e8)
+    for actions in (generate_actions_for_row(row, {}, top_k=20), generate_enhanced_actions(row, {}, top_k=20)):
+        (a,) = _liquidity(actions)
+        assert "100% 초과" in a.rationale and "320%" not in a.rationale
+    _, _, factors = compute_fx_risk_score(row, "Range_MedVol", "MedVol")
+    assert "한도소진율 위험 (100% 초과)" in factors
+
+
+def test_enhanced_liquidity_thresholds_come_from_config():
+    row = _row(한도소진율=0.65, 순유입=1e6)
+    assert _liquidity(generate_enhanced_actions(row, {}, top_k=20))
+    strict = RadarConfig(enhanced_liquidity_util_threshold=0.9)
+    assert not _liquidity(generate_enhanced_actions(row, {}, top_k=20, cfg=strict))
+    # 순유출이면 더 낮은 임계에서 발동한다
+    outflow = _row(한도소진율=0.45, 순유입=-1e6)
+    assert _liquidity(generate_enhanced_actions(outflow, {}, top_k=20))
+    assert not _liquidity(generate_enhanced_actions(
+        outflow, {}, top_k=20, cfg=RadarConfig(enhanced_liquidity_util_outflow_threshold=0.5)))
+    (a,) = _liquidity(generate_enhanced_actions(_row(한도소진율=0.85, 순유입=-1e6), {}, top_k=20))
+    assert a.urgency == "CRITICAL"
+    (a,) = _liquidity(generate_enhanced_actions(
+        _row(한도소진율=0.85, 순유입=-1e6), {}, top_k=20, cfg=RadarConfig(liquidity_critical_util_threshold=0.9)))
+    assert a.urgency == "HIGH"

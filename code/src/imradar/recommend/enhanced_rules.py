@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
+from imradar.features.kpi import format_util_rate
 from imradar.utils import safe_float
 
 
@@ -343,7 +344,9 @@ def generate_enhanced_actions(
     # 3. 리스크 관리 액션
 
     # 3-1. 유동성 스트레스 (조건 완화)
-    if util_rate >= 0.6 or (util_rate >= 0.4 and cur_net < 0):
+    if util_rate >= cfg.enhanced_liquidity_util_threshold or (
+        util_rate >= cfg.enhanced_liquidity_util_outflow_threshold and cur_net < 0
+    ):
         score = (util_rate * 50 + max(-cur_net / 1e8 * 5, 0) + alert_severity * 20) * base_weight
         net_eok = abs(cur_net) / 1e8
 
@@ -352,10 +355,10 @@ def generate_enhanced_actions(
             month=month,
             action_type="LIQUIDITY_STRESS",
             title="🚨 유동성 점검 필요",
-            rationale=f"한도소진율 {util_rate:.0%} + 순유출 {net_eok:,.1f}억원 → 긴급 한도 리프레시/운영자금 지원 검토",
-            cause_summary=f"한도소진율 {util_rate:.0%} | 순유출 {net_eok:,.1f}억원",
+            rationale=f"한도소진율 {format_util_rate(util_rate)} + 순유출 {net_eok:,.1f}억원 → 긴급 한도 리프레시/운영자금 지원 검토",
+            cause_summary=f"한도소진율 {format_util_rate(util_rate)} | 순유출 {net_eok:,.1f}억원",
             score=score,
-            urgency="CRITICAL" if util_rate >= 0.8 else "HIGH",
+            urgency="CRITICAL" if util_rate >= cfg.liquidity_critical_util_threshold else "HIGH",
             category="RISK_MGMT",
         ))
 
