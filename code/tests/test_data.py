@@ -48,3 +48,19 @@ def test_build_full_panel_marks_pre_birth_and_fills_gaps(raw_df, cfg):
     assert seg_b["is_observed"].tolist() == [0, 1, 0]
     assert panel["is_observed"].dtype == np.int8
     assert seg_b.loc[mar, "segment_age"] == 1
+
+
+def test_merge_external_fills_missing_month_from_previous_month_for_any_row_order(capsys):
+    from imradar.data.external import merge_external_to_panel
+
+    months = pd.date_range("2024-01-01", periods=4, freq="MS")
+    # 행을 월 역순으로 둔다(세그먼트 안 행 순서에 기대는 ffill이면 4월 값이 3월로 번진다)
+    panel = pd.DataFrame([{"segment_id": s, "month": m} for s in ("a", "b") for m in months[::-1]])
+    external = pd.DataFrame({"month": months[[0, 1, 3]], "x": [10.0, 20.0, 40.0]})
+    out = merge_external_to_panel(panel, external)
+    got = out.set_index(["segment_id", "month"])["x"]
+    for s in ("a", "b"):
+        assert got[(s, months[2])] == 20.0  # 빈 3월은 2월 값
+        assert got[(s, months[3])] == 40.0
+    assert out[["segment_id", "month"]].equals(panel[["segment_id", "month"]])
+    assert "[경고] 외부지표 1개 열" in capsys.readouterr().out
