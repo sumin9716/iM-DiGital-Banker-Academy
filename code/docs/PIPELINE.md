@@ -53,7 +53,7 @@
 
 **`forecasts`** (`forecasts/segment_forecasts_next.csv`) — `segment_id`, `pred_month`, KPI 6열(원 단위, 백만원). `pred_month`마다 세그먼트 한 행.
 
-**`alerts`** — `score_residual_alerts` 출력을 KPI별로 이어 붙인 표: `segment_id`, `month`, `actual`, `predicted`, `residual`, `residual_pct`, `severity`, `alert_type`, `trend_change`, `kpi`, `alert_group`. 대상 KPI는 `alerting.ALERT_KPIS`(예금·대출·카드·디지털).
+**`alerts`** — `score_residual_alerts` 출력을 KPI별로 이어 붙인 표: `segment_id`, `month`, `actual`, `predicted`, `residual`, `residual_pct`, `severity`, `alert_type`, `kpi`. 대상 KPI는 `alerting.ALERT_KPIS`(예금·대출·카드·디지털).
 
 **`watchlist`** (`watchlist_alerts.csv`) — `alerts` 중 선택한 행 + `alert_score` + 세그먼트 키 4열.
 

@@ -26,7 +26,16 @@ def test_score_residual_alerts_uses_kpi_thresholds():
     assert out.loc["normal", "alert_type"] == "NORMAL"
     assert out.loc["drop", "residual_pct"] == pytest.approx(-0.2)
     assert out.loc["spike", "severity"] == "LOW"
-    assert out.loc["normal", "alert_group"] == 0
+
+
+def test_score_residual_alerts_has_no_inflection_outputs():
+    # 변곡 탐지는 삭제했다. 여러 달을 넣어도(백테스트) 방향 전환 행이 INFLECTION이 되지 않는다
+    months = pd.date_range("2024-01-01", periods=6, freq="MS")
+    actual = [100.0, 200.0, 100.0, 200.0, 100.0, 200.0]
+    df = pd.DataFrame({"segment_id": "s", "month": months, "예금총잔액": actual, "pred": actual})
+    out = score_residual_alerts(df, kpi="예금총잔액", pred_col="pred", actual_col="예금총잔액")
+    assert set(out["alert_type"]) == {"NORMAL"}
+    assert not {"trend_change", "alert_group"} & set(out.columns)
 
 
 def test_summarize_drift_counts_thresholds():

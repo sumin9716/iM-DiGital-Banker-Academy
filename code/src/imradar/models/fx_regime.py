@@ -514,7 +514,7 @@ def compute_fx_risk_score(
     FX Risk Score 계산 (0~100)
     
     구성요소:
-    1. FX 급감/변곡 탐지 (예측 대비 하회 + 변화점)
+    1. FX 급감 (전월·전년 대비 감소, 예측 대비 하락 경보)
     2. 스트레스 신호 결합
        - 순유입 악화 + 한도소진율 급등 + 예금 감소
     3. 레짐 연동 (High Vol에서 FX 급감은 리스크 가중)
@@ -523,7 +523,7 @@ def compute_fx_risk_score(
         segment_row: 세그먼트 데이터 (Series)
         fx_regime: 현재 환율 레짐
         fx_volatility: 변동성 레짐
-        alert_type: 알림 유형 (DROP, SPIKE, INFLECTION 등)
+        alert_type: 경보 유형 (DROP, SPIKE 등)
         weights: 각 요소별 가중치
     
     Returns:
@@ -539,7 +539,7 @@ def compute_fx_risk_score(
     scores = {}
     risk_factors = []
 
-    # 1. FX 급감/변곡 점수(실제 증감률 %)
+    # 1. FX 급감 점수(실제 증감률 %)
     fx_mom = log_change_pct(segment_row.get("log1p_FX총액__mom"))
     fx_yoy = log_change_pct(segment_row.get("log1p_FX총액__yoy"))
 
@@ -561,9 +561,6 @@ def compute_fx_risk_score(
     if alert_type == "DROP":
         decline_score = min(100, decline_score + 30)
         risk_factors.append("예측 대비 급락 경보")
-    elif alert_type == "INFLECTION":
-        decline_score = min(100, decline_score + 20)
-        risk_factors.append("추세 변곡점 감지")
 
     scores["fx_decline"] = min(100, decline_score)
 
