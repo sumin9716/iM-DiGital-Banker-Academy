@@ -1,0 +1,27 @@
+"""피처 정의 버전. 같은 열 이름으로 값이 바뀌는 피처 수정을 하면 FEATURE_VERSION을 올린다."""
+
+from __future__ import annotations
+
+FEATURE_VERSION = "v1"
+
+# 메타 파일이 없는 패널, feature_version 필드가 없는 옛 모델은 v1로 본다.
+LEGACY_FEATURE_VERSION = "v1"
+
+
+class FeatureVersionMismatch(RuntimeError):
+    """모델을 학습한 피처 버전과 입력 패널의 피처 버전이 다르다."""
+
+
+def model_feature_version(model: object) -> str:
+    return str(getattr(model, "feature_version", None) or LEGACY_FEATURE_VERSION)
+
+
+def check_model_feature_version(model: object, panel_version: str, label: str = "") -> None:
+    """버전이 다르면 FeatureVersionMismatch를 낸다."""
+    model_version = model_feature_version(model)
+    if model_version != panel_version:
+        prefix = f"{label}: " if label else ""
+        raise FeatureVersionMismatch(
+            f"{prefix}모델 피처 버전 {model_version}과 패널 피처 버전 {panel_version}이 다릅니다. "
+            "같은 피처 정의로 만든 패널과 모델을 쓰거나 모델을 다시 학습하세요."
+        )

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import re
 import logging
-from typing import TYPE_CHECKING, Optional, Union
+import platform
+from importlib import metadata
+from typing import TYPE_CHECKING, Dict, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -162,3 +164,17 @@ def parse_bucket_kor_to_number(s: str) -> Optional[float]:
         return float(n)
 
     return float(n)
+
+
+_VERSIONED_PACKAGES = ("pandas", "numpy", "lightgbm", "scikit-learn", "scipy", "pyarrow", "plotly", "reportlab")
+
+
+def library_versions() -> Dict[str, Optional[str]]:
+    """실행 메타에 남길 파이썬과 주요 라이브러리 버전(설치 안 됐으면 None)."""
+    out: Dict[str, Optional[str]] = {"python": platform.python_version()}
+    for name in _VERSIONED_PACKAGES:
+        try:
+            out[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            out[name] = None
+    return out
