@@ -70,6 +70,12 @@
 
 **`actions`** (`actions_top.csv`, `ActionsResult.top`) — 같은 출력에서 `ROUTINE_REVIEW`를 빼고 점수순(동점은 `segment_id`, `action_type`)으로 `nba_top_n_global`(200)건, 유형당 최대 ceil(`nba_max_type_share`(0.40) × 200) = 80건. 열(웹 앱 계약, 바꾸지 않음): `month`, `segment_id`, `action_type`, `title`, `rationale`, `score`, 세그먼트 키 4열. `ActionsResult.coverage`(`actions.action_coverage`)는 활성 세그먼트 수, 액션 세그먼트 수, 정기 점검을 뺀 실행 액션 커버리지, 유형별 건수이고 `run_manifest.json`의 `notes`에 한 줄로 남습니다.
 
+**추천 사후 검증** (`eval.reco_backtest`, CLI `scripts/backtest_reco.py`) — 기준월 M(기본 2024-01~2024-11)마다 엔진을 돌려 다음 달 실측 방향과 비교합니다. 예측 입력은 `model, segment_id, month(M), kpi, y_pred(M+1, 백만원)`이고, `forecast_table`의 h=1 행(`--predictions`, `table_to_preds`)이나 패널에서 만든 기준선(`persistence` = 당월, `momentum_lag` = 당월 + 전월 대비 변화)을 씁니다. 엔진에는 경보를 넘기지 않습니다(트리거·점수에 쓰지 않으므로 결과가 같음).
+- 적중(`HIT_RULES`): 유형이 기대하는 방향으로 다음 달 |변화| ≥ max(비율 × |당월|, 최소 금액). 방어·이탈 방지는 예금 −5%(최소 1백만원), 성장·성장 기회는 예금 +5%, 대출 확대·신용 점검은 대출 +5%, 카드는 카드 −10%. 정적 유형은 건수만 셉니다. 기저율은 같은 달 활성 세그먼트 전체의 적중 비율(무작위 추천의 기대 정밀도)이고 lift = 정밀도 / 기저율.
+- 방어 목록(방어 ∪ 이탈 방지) 점수 상위 10·50의 적중률과 실현 유출액 포착률(선택 세그먼트의 다음 달 예금 감소액 / 활성 세그먼트 전체 감소액), 오라클(실제 감소액 상위)과 무작위(`n_random`번 평균) 비교. 전역 목록 상위 10의 유형·동점·적중률.
+- 예금 하락 트리거 경로 분해: 예측 하락(> `nba_defense_drop_pct`), 전월 대비 하락(lag), 당월 하락 경보(그 모델의 M−1 기준 M 예측 대비 실적의 대칭 log 비율, 예금 하한 100백만원·−15%)의 조합별 방어 적중률.
+- 출력: `reco_backtest_summary.json`(설정·노트·통합 지표), `reco_backtest_monthly.csv`(모델 × 월 × 유형), `reco_backtest_topk.csv`, `reco_backtest_paths.csv`, `reco_backtest.md`.
+
 **`FxResult`** — `regime: FXRegimeResult`(`source`가 `"external"` 또는 `"panel"`), `scores`(`fx_segment_scores.csv`: `segment_id`, `month`, `FX총액`, `opportunity_score`, `risk_score`, ..., `priority_grade`, `combined_priority`), `summary`(경영 요약 환율 카드: `fx_level`, `trend`, `volatility`, `mom_pct`).
 
 ## 평가와 백테스트 (`imradar.eval`)
