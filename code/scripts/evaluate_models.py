@@ -14,7 +14,12 @@ sys.path.insert(0, str(SRC_ROOT))
 
 from imradar.data.panel_store import panel_feature_version
 from imradar.features.kpi import TARGET_COLS
-from imradar.features.version import FeatureVersionMismatch, check_model_feature_version, model_feature_version
+from imradar.features.version import (
+    FeatureVersionMismatch,
+    check_model_feature_cols,
+    check_model_feature_version,
+    model_feature_version,
+)
 from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast
 from imradar.models.forecast_ensemble import EnsembleModel, evaluate_ensemble
 from imradar.utils import to_month_start
@@ -58,6 +63,7 @@ def main(argv=None) -> None:
             model = pickle.load(f)
         try:
             check_model_feature_version(model, panel_version, label=name)
+            check_model_feature_cols(model, df.columns, label=name)
         except FeatureVersionMismatch as e:
             raise SystemExit(f"[오류] {e} (패널: {panel_path})") from e
 

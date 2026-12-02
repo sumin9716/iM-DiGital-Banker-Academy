@@ -67,3 +67,13 @@ def test_evaluate_models_stops_on_feature_version_mismatch(panel_and_model, tmp_
     with pytest.raises(SystemExit, match="피처 버전"):
         _load_script().main(_argv(panel_path, model_dir, out_csv))
     assert not out_csv.exists()
+
+
+def test_evaluate_models_stops_when_model_features_are_missing(panel_and_model, tmp_path):
+    panel_path, model_dir = panel_and_model
+    fm = pickle.loads((model_dir / "lgbm_예금총잔액_h1.pkl").read_bytes())
+    pd.read_parquet(panel_path).drop(columns=[fm.feature_cols[-1]]).to_parquet(panel_path, index=False)
+    out_csv = tmp_path / "eval.csv"
+    with pytest.raises(SystemExit, match="패널에 없습니다"):
+        _load_script().main(_argv(panel_path, model_dir, out_csv))
+    assert not out_csv.exists()

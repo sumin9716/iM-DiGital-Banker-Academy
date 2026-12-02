@@ -48,7 +48,7 @@ python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --skip_trai
 | `--out_dir` | `outputs` | 산출물 폴더 |
 | `--external_dir` / `--use_external` | 없음 | 거시 지표 사용 여부와 폴더 |
 | `--test_start`, `--test_end` | `202401`, `202412` | 평가 구간(YYYYMM). `--train_end`를 안 주면 학습은 `test_start` 직전 달까지 |
-| `--skip_train` | 꺼짐 | 학습하지 않고 `--model_dir`의 모델을 불러옴. 모델 파일이 없거나 피처 버전이 다르면 멈춤 |
+| `--skip_train` | 꺼짐 | 학습하지 않고 `--model_dir`의 모델을 불러옴. 모델 파일이 없거나, 피처 버전이 다르거나, 모델 피처 열이 패널에 없으면 멈춤 |
 | `--model_dir` | `<out_dir>/models` | `--skip_train`에서 모델을 읽을 폴더. 학습한 모델은 항상 `<out_dir>/models`에 저장 |
 | `--model_strategy` | `lgbm` | `ensemble`, `auto`는 선택 의존성이 필요하며 없으면 `lgbm`으로 대체 |
 | `--strict` | 꺼짐 | 실패해도 넘어가던 단계(대시보드 00·02·05, PDF, enhanced 액션, 유사도, FX)가 실패하면 멈춤 |

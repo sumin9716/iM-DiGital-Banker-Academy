@@ -56,5 +56,5 @@
 
 - `run_manifest.json`(out_dir): `run_id`, 시각, `status`(`ok` / `ok_with_warnings` / `failed`), 인자, 입력 파일 크기·sha256, 패널 버전·크기·기간, 읽거나 학습한 모델, 이번 실행이 만든 파일(`outputs`), 실패한 단계(`warnings`), `stale_outputs`(out_dir에 남은 이전 실행 산출물), 라이브러리 버전, git 커밋. 대시보드·PDF처럼 실패해도 넘어가는 단계는 `manifest.soft("단계")`로 감싸고, `--strict`면 멈춥니다. 출력 단계는 디스크에 남은 파일이 아니라 이번 실행의 결과만 씁니다.
 - `segment_panel.meta.json`: 패널과 함께 저장. `feature_version`, 생성 시각, 행·열 수, 기간, 라이브러리 버전, 실행 id.
-- 피처 버전: `imradar.features.version.FEATURE_VERSION`(현재 `v1`). 같은 열 이름으로 값이 바뀌는 피처 수정을 하면 올립니다. 모델(`ForecastModel.feature_version`, 기본 `v1`)과 패널이 다르면 `run_mvp --skip_train`(이번 실행에서 만든 패널 기준)과 `evaluate_models.py`(패널 메타 기준, 메타가 없으면 `v1`)가 멈춥니다.
+- 피처 버전: `imradar.features.version.FEATURE_VERSION`(현재 `v1`). 같은 열 이름으로 값이 바뀌는 피처 수정을 하면 올립니다. 모델(`ForecastModel.feature_version`, 기본 `v1`)과 패널이 다르면 `run_mvp --skip_train`(이번 실행에서 만든 패널 기준)과 `evaluate_models.py`(패널 메타 기준, 메타가 없으면 `v1`)가 멈춥니다. 버전이 같아도 모델 피처 열(`feature_cols`)이 패널에 없으면(예: 외부지표로 학습한 모델을 외부지표 없는 패널에 씀) 같은 오류로 멈춥니다.
 - 골든 테스트는 패널 메타의 버전과 `FEATURE_VERSION`이 같을 때만 돕니다. v1 rolling 피처는 원천 경로의 행 순서에 의존해서 `load_base_panel(..., legacy_order=True)`로 그 순서를 되살려 비교합니다. 운영 경로는 `(segment_id, month)` 정렬을 씁니다.

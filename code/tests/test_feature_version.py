@@ -10,6 +10,7 @@ import pytest
 from imradar.features.version import (
     FEATURE_VERSION,
     FeatureVersionMismatch,
+    check_model_feature_cols,
     check_model_feature_version,
     model_feature_version,
 )
@@ -41,6 +42,13 @@ def test_check_model_feature_version_raises_on_mismatch():
     with pytest.raises(FeatureVersionMismatch, match="v2.*v1"):
         check_model_feature_version(fm, "v1", label="lgbm_예금총잔액_h1.pkl")
     check_model_feature_version(fm, "v2")
+
+
+def test_check_model_feature_cols_names_missing_columns():
+    fm = _tiny_forecast_model()
+    check_model_feature_cols(fm, ["x", "y"])
+    with pytest.raises(FeatureVersionMismatch, match=r"lgbm_예금총잔액_h1.pkl: 모델 피처 열 1개가 패널에 없습니다.*'x'"):
+        check_model_feature_cols(fm, ["y"], label="lgbm_예금총잔액_h1.pkl")
 
 
 def test_train_lgbm_forecast_records_current_feature_version(make_synth_raw, cfg):

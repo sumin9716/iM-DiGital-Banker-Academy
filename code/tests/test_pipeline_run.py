@@ -211,6 +211,17 @@ def test_cli_panel_mode_runs_end_to_end(raw_plain_run, tmp_path):
     assert m["args"]["panel_path"].endswith("segment_panel.parquet")
 
 
+def test_skip_train_rejects_models_whose_features_are_missing_from_panel(raw_plain_run, raw_ext_run, tmp_path):
+    # 외부지표로 학습한 모델을 외부지표 없는 패널에 쓰면 예측 중 KeyError 대신 열 이름을 알려 주고 멈춘다
+    plain_out, _ = raw_plain_run
+    ext_out, _ = raw_ext_run
+    opts = _panel_opts(plain_out, tmp_path / "out")
+    opts.model_dir = str(ext_out / "models")
+    with pytest.raises(FeatureVersionMismatch, match="패널에 없습니다"):
+        run_mvp(opts)
+    assert _manifest(tmp_path / "out")["status"] == "failed"
+
+
 def test_skip_train_ensemble_without_saved_ensemble_falls_back_to_lgbm(raw_plain_run, monkeypatch, cfg):
     # 저장된 앙상블이 없으면 앞 KPI의 앙상블을 등록하거나 NameError를 내지 않고 LightGBM을 읽는다
     import imradar.pipelines.forecasting as forecasting

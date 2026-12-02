@@ -17,7 +17,7 @@ import pandas as pd
 from imradar.config import RadarConfig
 from imradar.features.kpi import inverse_target_transform
 from imradar.features.lags import add_lag_features
-from imradar.features.version import FEATURE_VERSION, check_model_feature_version
+from imradar.features.version import FEATURE_VERSION, check_model_feature_cols, check_model_feature_version
 from imradar.models.forecast_ensemble import (
     ENSEMBLE_DEPS_AVAILABLE,
     evaluate_ensemble,
@@ -130,7 +130,8 @@ def train_models(
     """KPI × horizon마다 모델을 학습해 save_dir에 저장하고 평가한다.
 
     skip_train이면 학습하지 않고 load_dir(기본 save_dir)에서 읽는다. LightGBM 모델 파일이 없으면
-    FileNotFoundError, 모델의 피처 버전이 panel_feature_version과 다르면 FeatureVersionMismatch를 낸다.
+    FileNotFoundError, 모델의 피처 버전이 panel_feature_version과 다르거나 모델 피처 열이 panel_fe에 없으면
+    FeatureVersionMismatch를 낸다.
     """
     load_dir = load_dir or save_dir
     best_model_map: Dict[Tuple[str, int], str] = {}
@@ -152,6 +153,7 @@ def train_models(
     def _load(path: str) -> Any:
         model = _load_pickle(path)
         check_model_feature_version(model, panel_feature_version, label=os.path.basename(path))
+        check_model_feature_cols(model, panel_fe.columns, label=os.path.basename(path))
         loaded.append(path)
         return model
 
