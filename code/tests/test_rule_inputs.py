@@ -38,11 +38,10 @@ def _liquidity(actions):
     return [a for a in actions if a.action_type == "LIQUIDITY_STRESS"]
 
 
-def test_util_rate_over_100_percent_is_displayed_as_capped():
+def test_util_rate_over_100_percent_is_displayed_as_capped_and_does_not_fire_liquidity():
     row = _row(한도소진율=3.2, 순유입=-500.0)
-    for actions in (generate_enhanced_actions(row, {}, top_k=20),):
-        (a,) = _liquidity(actions)
-        assert "100% 초과" in a.rationale and "320%" not in a.rationale
+    # 1을 넘는 한도소진율은 정의 문제 구간이라 한도 사용 점검을 내지 않는다
+    assert not _liquidity(generate_enhanced_actions(row, {}, top_k=20))
     _, _, factors = compute_fx_risk_score(row, "Range_MedVol", "MedVol")
     assert "한도소진율 위험 (100% 초과)" in factors
 
@@ -57,15 +56,16 @@ def test_liquidity_rule_is_informational_and_uses_one_config_threshold():
     assert not _liquidity(generate_enhanced_actions(_row(한도소진율=0.85, 순유입=-1.0), {}, top_k=20, cfg=strict))
     # 순유출 금액이 커도 점수는 상한 이하
     cfg = RadarConfig()
-    (big,) = _liquidity(generate_enhanced_actions(_row(한도소진율=3.0, 순유입=-1e9), {}, top_k=20))
+    (big,) = _liquidity(generate_enhanced_actions(_row(한도소진율=1.0, 순유입=-1e9), {}, top_k=20))
     assert 0 < big.score <= cfg.nba_info_score_cap
+    # 1을 넘으면(정의 문제 구간) 발동하지 않는다
+    assert not _liquidity(generate_enhanced_actions(_row(한도소진율=1.01, 순유입=-1e9), {}, top_k=20))
 
 
 def test_liquidity_stress_rationale_flags_unconfirmed_util_definition():
     # 한도소진율 정의를 확인하기 전까지 유동성 액션 근거의 값 옆에 확인 중임을 표기한다(요약 화면은 80자에서 자른다)
     from imradar.features.kpi import UTIL_RATE_CAVEAT
 
-    row = _row(한도소진율=3.0, 순유입=-500.0)
-    for actions in (generate_enhanced_actions(row, {}, top_k=20),):
-        (a,) = _liquidity(actions)
-        assert f"한도소진율 100% 초과({UTIL_RATE_CAVEAT})" in a.rationale[:80]
+    row = _row(한도소진율=0.85, 순유입=-500.0)
+    (a,) = _liquidity(generate_enhanced_actions(row, {}, top_k=20))
+    assert f"한도소진율 85%({UTIL_RATE_CAVEAT})" in a.rationale[:80]

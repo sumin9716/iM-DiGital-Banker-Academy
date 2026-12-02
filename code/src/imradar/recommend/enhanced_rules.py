@@ -265,9 +265,10 @@ def generate_enhanced_actions(
                 f"예금 {-p_dep:.1%}·외환 {-p_fx:.1%} 동반 감소 예측 → 맞춤형 상품/서비스 재설계 및 관계 강화",
                 "예금/FX 동반 감소 예측", priority_score(-p_dep, dep - pred[DEPOSIT], w), "MEDIUM", "RETENTION")
 
-    # 6. 한도 사용 점검(정보성): 한도소진율 정의(총대출/한도)를 확인하기 전까지 낮은 긴급도와 점수 상한
+    # 6. 한도 사용 점검(정보성): 한도소진율 정의(총대출/한도)를 확인하기 전까지 낮은 긴급도와 점수 상한.
+    #    1을 넘는 값(한도가 있는 행의 약 80%)은 분자·분모가 다른 여신을 가리키는 정의 문제라 쓰지 않는다
     util = _num(row.get("한도소진율"))
-    if util is not None and util >= cfg.liquidity_stress_util_threshold and net < 0:
+    if util is not None and cfg.liquidity_stress_util_threshold <= util <= 1.0 and net < 0:
         add("LIQUIDITY_STRESS", "📋 한도 사용 점검(정보성)",
             f"한도소진율 {format_util_rate(util)}({UTIL_RATE_CAVEAT}) + 순유출 {format_amount(-net)}"
             " → 한도·운전자금 사용 현황 점검(정보성, 한도소진율 정의 확인 필요)",
