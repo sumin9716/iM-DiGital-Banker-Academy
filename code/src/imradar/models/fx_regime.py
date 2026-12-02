@@ -13,6 +13,7 @@ class FXRegimeResult:
     regime_labels: pd.Series  # regime label per month
     regime_stats: Optional[Dict[str, Dict]] = None  # 레짐별 통계
     transition_matrix: Optional[pd.DataFrame] = None  # 레짐 전이 확률
+    source: Optional[str] = None  # 환율 출처: "external"(일별 파일) 또는 "panel"(패널 월별 열)
 
 
 def compute_technical_indicators(
@@ -922,26 +923,54 @@ def load_fx_data_from_external(external_dir: str) -> Optional[pd.DataFrame]:
     return None
 
 
+# 패널의 월별 환율 열 → compute_fx_regime 입력 열
+PANEL_FX_COLS = {
+    "usd_krw_mean": "usdkrw_avg",
+    "usd_krw_std": "usdkrw_std",
+    "usd_krw_min": "usdkrw_min",
+    "usd_krw_max": "usdkrw_max",
+    "usd_krw_eom": "usdkrw_eom",
+}
+
+
+def fx_monthly_from_panel(panel: pd.DataFrame, month_col: str = "month") -> Optional[pd.DataFrame]:
+    """패널에 병합된 월별 환율 열(usd_krw_*)로 월별 FX 표를 만든다. 열이 없으면 None."""
+    if "usd_krw_mean" not in panel.columns:
+        return None
+    cols = [c for c in PANEL_FX_COLS if c in panel.columns]
+    monthly = (
+        panel.groupby(month_col, sort=True)[cols].first().reset_index()
+        .rename(columns={month_col: "month", **PANEL_FX_COLS})
+        .dropna(subset=["usdkrw_avg"])
+        .reset_index(drop=True)
+    )
+    return monthly if not monthly.empty else None
+
+
 def compute_fx_regime_from_external(
     panel: pd.DataFrame,
-    external_dir: str,
+    external_dir: Optional[str] = None,
 ) -> Optional[FXRegimeResult]:
     """
-    외부 데이터 디렉토리에서 FX 데이터를 로드하여 레짐 분석 수행
-    
+    FX 레짐 분석. external_dir의 일별 환율 파일을 먼저 쓰고, 없으면 패널의 월별 환율 열을 쓴다.
+
     Args:
-        panel: 패널 데이터 (사용하지 않지만 호환성을 위해)
-        external_dir: 외부 데이터 디렉토리 경로
-    
+        panel: 패널 데이터 (외부 파일이 없을 때 usd_krw_* 열을 읽음)
+        external_dir: 외부 데이터 디렉토리 경로 (없어도 됨)
+
     Returns:
-        FXRegimeResult or None
+        FXRegimeResult(source에 출처 기록) or None
     """
-    fx_df = load_fx_data_from_external(external_dir)
+    fx_df = load_fx_data_from_external(external_dir) if external_dir else None
+    source = "external"
+    if fx_df is None or fx_df.empty:
+        fx_df = fx_monthly_from_panel(panel)
+        source = "panel"
 
     if fx_df is None or fx_df.empty:
         return None
 
-    return compute_fx_regime(
+    result = compute_fx_regime(
         fx_df,
         month_col="month",
         fx_level_col="usdkrw_avg",
@@ -949,3 +978,5 @@ def compute_fx_regime_from_external(
         include_technical=True,
         include_stats=True,
     )
+    result.source = source
+    return result
