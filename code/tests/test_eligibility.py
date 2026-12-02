@@ -129,3 +129,21 @@ def test_value_at_offset_aligns_values_by_label_not_position():
     messy = _messy(df)
     with pytest.raises(ValueError, match="인덱스"):
         value_at_offset(messy, messy["customer_count"].iloc[::-1], -1)
+
+
+@pytest.mark.parametrize("h", [1, 3])
+def test_eval_obs_subset_equals_observed_to_observed(make_synth_raw, cfg, h):
+    """평가 지표의 obs_ 행(t, t+h 고객 수 > 0)은 적격성 헬퍼의 관측→관측 행과 같다(두 정의가 갈라지지 않게)."""
+    from imradar.data.preprocess import aggregate_to_segment_month, build_full_panel
+    from imradar.eval.frames import target_frame
+    from imradar.eval.metrics import subset_masks
+    from imradar.features.kpi import compute_kpis
+
+    panel = compute_kpis(build_full_panel(aggregate_to_segment_month(make_synth_raw(), cfg), cfg).panel, cfg)
+    # 첫 관측 뒤 0으로 채운 달과 첫 관측 전 달이 모두 있어야 두 정의의 차이를 잡는다
+    assert ((panel["is_observed"] == 0) & (panel["pre_birth"] == 0)).any() and (panel["pre_birth"] == 1).any()
+    f = target_frame(panel, "log1p_예금총잔액", h)
+    obs = np.asarray(subset_masks(f["y_now_raw"], f["y_true_raw"], f["cc_now"], f["cc_true"])["obs"], dtype=bool)
+    got = set(map(tuple, f.loc[obs, ["segment_id", "month"]].to_numpy()))
+    want = set(map(tuple, panel.loc[observed_to_observed(panel, h).to_numpy(), ["segment_id", "month"]].to_numpy()))
+    assert got == want and len(got)
