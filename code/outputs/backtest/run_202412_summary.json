@@ -1,0 +1,197 @@
+{
+  "description": "결함 수정 2단계 전체 실행(커밋 패널, 2024-12 기준)의 요약. 산출물 원본은 커밋하지 않았다. 금액 단위 백만원.",
+  "command": "python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --model_selection outputs/backtest/model_registry.json --out_dir <폴더>",
+  "code_commit": "06cabd8",
+  "status": "ok",
+  "warnings": [],
+  "minutes": 38.1,
+  "versions": {
+    "python": "3.13.18",
+    "pandas": "2.3.3",
+    "numpy": "2.3.5",
+    "lightgbm": "4.6.0",
+    "scikit-learn": "1.9.1",
+    "scipy": "1.18.1",
+    "pyarrow": "22.0.0",
+    "plotly": "7.2.0",
+    "reportlab": "5.1.3"
+  },
+  "panel": {
+    "feature_version": "v2",
+    "rows": 73368,
+    "cols": 384,
+    "n_segments": 2038,
+    "first_month": "2022-01",
+    "last_month": "2024-12"
+  },
+  "model_files": {
+    "eval": 12,
+    "asof": 6,
+    "prod": 12
+  },
+  "model_types": {
+    "예금총잔액_h1": "lgbm_delta_raw_l1",
+    "예금총잔액_h2": "lgbm_delta_raw_l1",
+    "예금총잔액_h3": "lgbm_delta_raw_l1",
+    "대출총잔액_h1": "lgbm_delta_raw_l1",
+    "대출총잔액_h2": "lgbm_delta_raw_l1",
+    "대출총잔액_h3": "naive",
+    "카드총사용_h1": "lgbm_delta_log",
+    "카드총사용_h2": "lgbm_delta_log",
+    "카드총사용_h3": "naive",
+    "디지털거래금액_h1": "lgbm_delta_raw_l1",
+    "디지털거래금액_h2": "seasonal_naive",
+    "디지털거래금액_h3": "seasonal_naive",
+    "순유입_h1": "lgbm_delta_raw_l1",
+    "순유입_h2": "seasonal_naive",
+    "순유입_h3": "seasonal_naive",
+    "FX총액_h1": "lgbm_delta_raw_l1",
+    "FX총액_h2": "lgbm_delta_raw_l1",
+    "FX총액_h3": "lgbm_delta_raw_l1"
+  },
+  "skip_train_rerun": {
+    "minutes": 0.3,
+    "status": "ok",
+    "byte_identical": {
+      "forecasts/segment_forecasts_next.csv": true,
+      "watchlist_alerts.csv": true,
+      "watchlist_drivers.csv": true,
+      "actions_top.csv": true,
+      "actions_enhanced.csv": true,
+      "fx_segment_scores.csv": true
+    }
+  },
+  "next_forecast_sums": {
+    "base_month": "2024-12",
+    "by_kpi": {
+      "예금총잔액": {
+        "base_month_actual": 6417034.7,
+        "h1_pred_sum": 6275300.76,
+        "h1_ratio_to_base": 0.9779,
+        "h2_pred_sum": 6211397.43,
+        "h2_ratio_to_base": 0.968,
+        "h3_pred_sum": 6186467.08,
+        "h3_ratio_to_base": 0.9641
+      },
+      "대출총잔액": {
+        "base_month_actual": 16616886.92,
+        "h1_pred_sum": 16588383.96,
+        "h1_ratio_to_base": 0.9983,
+        "h2_pred_sum": 16384372.19,
+        "h2_ratio_to_base": 0.986,
+        "h3_pred_sum": 16616886.92,
+        "h3_ratio_to_base": 1.0
+      },
+      "카드총사용": {
+        "base_month_actual": 62008.43,
+        "h1_pred_sum": 48444.3,
+        "h1_ratio_to_base": 0.7813,
+        "h2_pred_sum": 1461.66,
+        "h2_ratio_to_base": 0.0236,
+        "h3_pred_sum": 62008.43,
+        "h3_ratio_to_base": 1.0
+      },
+      "디지털거래금액": {
+        "base_month_actual": 8964734.02,
+        "h1_pred_sum": 8719120.44,
+        "h1_ratio_to_base": 0.9726,
+        "h2_pred_sum": 7615848.82,
+        "h2_ratio_to_base": 0.8495,
+        "h3_pred_sum": 7962375.6,
+        "h3_ratio_to_base": 0.8882
+      },
+      "순유입": {
+        "base_month_actual": -2527715.94,
+        "h1_pred_sum": -2762051.91,
+        "h1_ratio_to_base": 1.0927,
+        "h2_pred_sum": -2461453.43,
+        "h2_ratio_to_base": 0.9738,
+        "h3_pred_sum": -2417122.48,
+        "h3_ratio_to_base": 0.9562
+      },
+      "FX총액": {
+        "base_month_actual": 279.99,
+        "h1_pred_sum": 266.86,
+        "h1_ratio_to_base": 0.9531,
+        "h2_pred_sum": 261.64,
+        "h2_ratio_to_base": 0.9345,
+        "h3_pred_sum": 245.73,
+        "h3_ratio_to_base": 0.8776
+      }
+    },
+    "segments": 1320,
+    "rows": 23760
+  },
+  "alerts": {
+    "month": "2024-12",
+    "total_alerts": 1450,
+    "drop": 543,
+    "spike": 907,
+    "empty": 86,
+    "severity": {
+      "CRITICAL": 419,
+      "HIGH": 334,
+      "MEDIUM": 418,
+      "LOW": 279
+    },
+    "by_kpi": {
+      "예금총잔액": 375,
+      "대출총잔액": 367,
+      "카드총사용": 203,
+      "디지털거래금액": 505
+    },
+    "segments": 834,
+    "source": "같은 실행의 as-of 모델을 불러 score_alerts_for_month로 다시 센 값. run_mvp는 전체 경보 표를 파일로 쓰지 않는다"
+  },
+  "watchlist": {
+    "rows": 50,
+    "severity": {
+      "CRITICAL": 50
+    },
+    "kpi": {
+      "대출총잔액": 25,
+      "디지털거래금액": 15,
+      "예금총잔액": 10
+    },
+    "alert_type": {
+      "DROP": 26,
+      "SPIKE": 24
+    }
+  },
+  "actions": {
+    "active_segments": 1320,
+    "rows_all": 2953,
+    "segments_with_action": 1320,
+    "segments_with_exec_action": 1097,
+    "exec_coverage": 0.8311,
+    "top_rows": 200,
+    "top_by_type": {
+      "DEPOSIT_DEFENSE": 80,
+      "CARD_DROP": 45,
+      "DEPOSIT_GROWTH": 36,
+      "CHURN_PREVENTION": 28,
+      "LOAN_EXPANSION": 6,
+      "CREDIT_RISK": 3,
+      "GROWTH_OPPORTUNITY": 2
+    },
+    "top_card_drop": {
+      "rows": 45,
+      "pred_decline_pct_median": 75.5,
+      "pred_decline_pct_max": 99.7,
+      "rows_pred_decline_ge_90pct": 6
+    },
+    "top_rows_with_4digit_pct_text": 10,
+    "notes": [
+      "추천 2024-12: 활성 세그먼트 1,320개 중 1,320개에 2,953건(정기 점검 제외 1,097개, 83.1%), 전역 목록 200건"
+    ]
+  },
+  "fx": {
+    "scored_segments": 35,
+    "grades": {
+      "A": 7,
+      "B": 11,
+      "C": 10,
+      "D": 7
+    }
+  }
+}

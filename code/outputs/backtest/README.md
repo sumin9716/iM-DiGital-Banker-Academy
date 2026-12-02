@@ -1,6 +1,8 @@
 # 백테스트 요약 결과
 
-이 폴더에는 모델 선택·경보·추천 백테스트의 요약 파일만 둡니다. 예측 원본(parquet)과 창별 상세 표는 크기 때문에 커밋하지 않았습니다.
+이 폴더에는 모델 선택·경보·추천 백테스트와 결함 수정 2단계 전체 실행(2024-12 기준)의 요약 파일만 둡니다. 예측 원본(parquet)과 창별 상세 표는 크기 때문에 커밋하지 않았습니다.
+
+`scripts/backtest_models.py`의 기본 출력 폴더가 이 폴더입니다. 다시 돌릴 때는 `--out_dir`로 다른 폴더를 주어야 커밋된 요약 파일을 덮어쓰지 않습니다.
 
 - 코드: 커밋 `3afaad9`. 모델 선택 백테스트의 예측은 앞선 커밋 `a2cf03a` 코드로 만들었습니다. 그 뒤 백테스트 경로가 바뀌지 않았음을 아래 '재현 메모'에서 확인했습니다.
 - 실행: 2026-12.
@@ -21,6 +23,9 @@
 | `alert_backtest_summary.csv` | 위 JSON의 표를 `section`(summary, severity, basis, empty) 열로 묶은 한 장 |
 | `reco_backtest_summary.json` | 추천 사후 검증 설정·노트·유형별 적중률·방어 목록 상위 k·예금 하락 경로·전역 상위 10 |
 | `reco_backtest_summary.csv` | 위 JSON의 표를 `section`(by_type, retention_topk, paths, exec_top10) 열로 묶은 한 장 |
+| `holdout_forecast_metrics.csv` | 결함 수정 2단계 전체 실행(`run_mvp.py`, 코드 `06cabd8`)이 쓴 `forecast_metrics.csv` 그대로. 평가용 모델(학습 원점 ≤ 2023-12)과 기준선의 홀드아웃 지표, 평가 원점 2024-01부터(라벨이 2024-12 이내인 행), KPI × h 18행 |
+| `v1_model_evaluation.csv` | 제출 당시 모델(커밋된 `outputs/models/*.pkl`, 피처 v1)을 커밋 패널로 다시 평가한 결과. `evaluate_models.py`를 기본 인자로 실행했습니다. 위 파일과 평가 행이 같습니다(h=1 21,151행) |
+| `run_202412_summary.json` | 같은 전체 실행(2024-12 기준)의 요약. KPI × h 모델 종류, 다음 1~3개월 예측 합계와 당월 대비 비율, 경보·워치리스트·추천·FX 건수, `--skip_train` 재실행의 산출물 바이트 동일 여부 |
 
 ## 만든 명령
 
@@ -42,6 +47,15 @@ python scripts/backtest_alerts.py --out_dir <폴더> --candidates "" --predictio
 python scripts/backtest_reco.py --out_dir <폴더> --n_random 200 \
   --predictions selected_h1_predictions.parquet selected_h1_extra.parquet
 ```
+
+```bash
+# 4) 전체 실행(2024-12 기준)과 제출 당시 모델 재평가
+python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet \
+  --model_selection outputs/backtest/model_registry.json --out_dir <폴더>
+python scripts/evaluate_models.py --out_csv <폴더>/v1_model_evaluation.csv
+```
+
+전체 실행은 CPU 4개 환경에서 38.1분 걸렸고 경고 없이 끝났습니다. `--skip_train --model_dir <폴더>/models`로 다시 돌리면 예측·경보·추천·FX 파일이 바이트 단위로 같았습니다. `run_202412_summary.json`의 경보 건수는 그 실행의 as-of 모델을 불러 `score_alerts_for_month`로 다시 센 값입니다. `run_mvp.py`는 워치리스트만 파일로 쓰고 전체 경보 표는 쓰지 않습니다.
 
 추천 사후 검증의 기준월은 2024-01~2024-11입니다. 선택 백테스트 창은 원점 2024-09까지만 덮습니다. 그래서 원점 2024-10·2024-11의 예측은 같은 절차로 창 하나를 더 돌려 만들었습니다(엠바고: 학습 라벨 ≤ 2024-10). KPI별 h=1 채택 후보만 학습했습니다.
 
