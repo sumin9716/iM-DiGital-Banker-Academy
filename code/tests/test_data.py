@@ -42,5 +42,9 @@ def test_build_full_panel_marks_pre_birth_and_fills_gaps(raw_df, cfg):
     assert np.isnan(seg_b.loc[jan, "요구불예금잔액__sum"])
     assert seg_b.loc[feb, "요구불예금잔액__sum"] == 50.0
     assert seg_b.loc[mar, "pre_birth"] == 0
+    # 첫 관측 뒤 고객이 없는 달은 값을 0으로 채우고, is_observed로 관측 행과 구분한다
     assert seg_b.loc[mar, "요구불예금잔액__sum"] == 0.0
+    assert seg_b.loc[mar, "customer_count"] == 0
+    assert seg_b["is_observed"].tolist() == [0, 1, 0]
+    assert panel["is_observed"].dtype == np.int8
     assert seg_b.loc[mar, "segment_age"] == 1

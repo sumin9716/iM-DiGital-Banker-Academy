@@ -63,6 +63,18 @@ def test_load_base_panel_splits_internal_and_external_columns(tmp_path, raw_feat
     assert loaded.segment_meta["segment_id"].is_unique
 
 
+def test_load_base_panel_restores_is_observed_for_v1_panel(tmp_path, raw_feature_panel, cfg):
+    # v1 패널에는 is_observed 열이 없다. 고객 수·pre_birth에서 같은 값으로 되살린다
+    base, fp = raw_feature_panel
+    path = tmp_path / "v1.parquet"
+    fp.panel_fe.drop(columns=["is_observed"]).to_parquet(path, index=False)
+    loaded = load_base_panel(path, cfg)
+    assert list(loaded.panel.columns) == list(base.panel.columns)
+    expected = base.panel.sort_values(["segment_id", "month"])["is_observed"].to_numpy()
+    np.testing.assert_array_equal(loaded.panel["is_observed"].to_numpy(), expected)
+    assert loaded.panel["is_observed"].dtype == np.int8
+
+
 def test_load_base_panel_without_external_columns(tmp_path, make_synth_raw, cfg):
     base = _raw_base(make_synth_raw(n_seg=3), cfg, None)
     fp = build_feature_panel(base, cfg, source="raw")
@@ -82,11 +94,11 @@ def test_load_base_panel_rejects_incomplete_panel(tmp_path, raw_feature_panel, c
 
 
 def test_load_base_panel_rejects_unknown_segment_level_column(tmp_path, raw_feature_panel, cfg):
-    # 기초 열 목록에 없는 세그먼트 수준 열(예: 관측 플래그)을 월별 외부지표로 뭉개지 않는다
+    # 기초 열 목록에 없는 세그먼트 수준 열을 월별 외부지표로 뭉개지 않는다
     _, fp = raw_feature_panel
-    panel = fp.panel_fe.assign(is_observed=(fp.panel_fe["customer_count"] > 0).astype(int))
+    panel = fp.panel_fe.assign(active_flag=(fp.panel_fe["customer_count"] > 1).astype(int))
     path = save_feature_panel(panel, tmp_path / "segment_panel.parquet", meta={})
-    with pytest.raises(ValueError, match="is_observed"):
+    with pytest.raises(ValueError, match="active_flag"):
         load_base_panel(path, cfg)
 
 

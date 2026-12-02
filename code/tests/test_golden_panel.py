@@ -23,7 +23,7 @@ PANEL_PATH = Path(__file__).resolve().parents[1] / "outputs" / "segment_panel.pa
 ROLLING = re.compile(r"^(?P<base>.+)__roll(?P<w>\d+)_(?P<stat>mean|std)$")
 CHANGE = re.compile(r"^(?P<base>.+)__(?P<kind>mom|yoy|3m_change)$")
 CHANGE_LAG = {"mom": 1, "yoy": 12, "3m_change": 3}
-V2_NEW_COLS: set = set()
+V2_NEW_COLS = {"is_observed"}
 
 
 def _expected_rolling(panel: pd.DataFrame, base: str, window: int) -> tuple:
@@ -56,6 +56,9 @@ def test_committed_panel_is_reproduced_from_base_columns():
     assert set(regen.columns) == set(committed.columns) | V2_NEW_COLS
     assert regen.shape == (73368, 383 + len(V2_NEW_COLS))
     assert regen[["segment_id", "month"]].equals(committed[["segment_id", "month"]])
+
+    # 관측 플래그는 원천에서 관측된 달(기준년월 값이 있는 달)과 같다
+    np.testing.assert_array_equal(regen["is_observed"].to_numpy(), committed["기준년월"].notna().to_numpy().astype("int8"))
 
     bad = {}
     for c in committed.columns:
