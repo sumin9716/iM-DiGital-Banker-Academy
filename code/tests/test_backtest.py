@@ -370,3 +370,50 @@ def test_backtest_script_records_repo_relative_panel_path():
     assert mod._display_path(mod.REPO_ROOT / "outputs" / "segment_panel.parquet") == "outputs/segment_panel.parquet"
     outside = Path("/elsewhere/panel.parquet")
     assert mod._display_path(outside) == str(outside)
+
+
+class _ProbeForecaster:
+    """predict에 들어온 평가 행을 모아 두는 학습 후보 스텁(지속성 예측)."""
+
+    name = "probe"
+    frames: list = []
+
+    def fit(self, train, task):
+        return self
+
+    def predict(self, frame, task):
+        _ProbeForecaster.frames.append(frame)
+        return frame["y_now"].to_numpy()
+
+
+@pytest.mark.parametrize("current_meta", [False, True])
+def test_backtest_script_gives_learned_candidates_current_feature_definitions(
+    tmp_path, make_synth_raw, cfg, monkeypatch, current_meta
+):
+    """학습 후보는 현재 FEATURE_VERSION 피처를 받는다. 옛 버전(메타 없음 = v1) 패널은 기초 열에서 피처를 다시 만든다."""
+    from imradar.data.panel_store import BasePanel, panel_meta_path, save_feature_panel
+    from imradar.data.preprocess import aggregate_to_segment_month, build_full_panel
+    from imradar.pipelines.build_panel import build_feature_panel
+
+    res = build_full_panel(aggregate_to_segment_month(make_synth_raw(n_seg=4), cfg), cfg)
+    fe = build_feature_panel(BasePanel(res.panel, res.segment_meta, None), cfg, source="raw").panel_fe
+    col = "log1p_예금총잔액__mom"
+    stale = fe.drop(columns=["is_observed"]).assign(**{col: 999.0})
+    panel_path = save_feature_panel(stale if not current_meta else fe.assign(**{col: 999.0}),
+                                    tmp_path / "segment_panel.parquet", meta={})
+    if not current_meta:
+        panel_meta_path(panel_path).unlink()
+
+    mod = _load_script()
+    monkeypatch.setitem(mod.CANDIDATES, "probe", _ProbeForecaster)
+    _ProbeForecaster.frames = []
+    mod.main(["--panel_path", str(panel_path), "--out_dir", str(tmp_path / "bt"), "--train_ends", "202403",
+              "--horizons", "1", "--kpis", "예금총잔액", "--candidates", "persistence,probe"])
+    seen = pd.concat(_ProbeForecaster.frames)
+    assert len(seen) and "is_observed" in seen.columns
+    if current_meta:
+        # 메타가 현재 버전이면 저장된 피처를 그대로 쓴다
+        assert (seen[col] == 999.0).all()
+    else:
+        want = fe.set_index(["segment_id", "month"]).loc[pd.MultiIndex.from_frame(seen[["segment_id", "month"]]), col]
+        np.testing.assert_allclose(seen[col].to_numpy(), want.to_numpy())

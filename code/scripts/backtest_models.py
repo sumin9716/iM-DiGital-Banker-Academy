@@ -5,6 +5,8 @@ python scripts/backtest_models.py --out_dir <폴더>
 출력: backtest_windows.csv(창별), backtest_pooled.csv(창 통합), backtest_selection.csv(KPI × h 선택),
 backtest_fits.csv(학습·평가 행 범위), backtest_config.json, backtest_summary.json(커밋용 요약),
 (--save_predictions) backtest_predictions.parquet
+기준선은 학습 대상 열만 읽는다. 학습 후보가 있으면 패널 메타의 피처 버전이 현재 FEATURE_VERSION과 다를 때
+(메타가 없으면 v1) 기초 열에서 피처를 다시 만든다(run_mvp --panel_path와 같은 경로).
 """
 
 from __future__ import annotations
@@ -18,10 +20,14 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from imradar.config import RadarConfig  # noqa: E402
+from imradar.data.panel_store import load_base_panel, panel_feature_version  # noqa: E402
 from imradar.eval.backtest import DEFAULT_TRAIN_ENDS, DEFAULT_WINDOW, run_backtest  # noqa: E402
 from imradar.eval.baselines import BASELINES  # noqa: E402
 from imradar.eval.frames import default_tasks  # noqa: E402
 from imradar.features.kpi import TARGET_COLS  # noqa: E402
+from imradar.features.version import FEATURE_VERSION  # noqa: E402
+from imradar.pipelines.build_panel import build_feature_panel  # noqa: E402
 
 # 이름 → 후보 생성자. 학습 모델 후보는 여기에 더한다.
 CANDIDATES = dict(BASELINES)
@@ -69,7 +75,13 @@ def main(argv=None) -> None:
         raise SystemExit(f"[오류] 패널이 없습니다: {panel_path}")
     targets = {k: TARGET_COLS[k] for k in kpis}
     only_baselines = all(n in BASELINES for n in names)
-    if panel_path.suffix == ".parquet":
+    panel_version = panel_feature_version(panel_path)
+    if not only_baselines and panel_version != FEATURE_VERSION:
+        # 학습 후보는 현재 피처 정의를 써야 한다. 옛 버전 패널은 run_mvp --panel_path와 같은 경로로 피처를 다시 만든다
+        print(f"패널 피처 버전 {panel_version} → 기초 열에서 {FEATURE_VERSION} 피처를 다시 만듭니다")
+        cfg = RadarConfig()
+        panel = build_feature_panel(load_base_panel(panel_path, cfg), cfg, source="panel").panel_fe
+    elif panel_path.suffix == ".parquet":
         if only_baselines:
             import pyarrow.parquet as pq
 
