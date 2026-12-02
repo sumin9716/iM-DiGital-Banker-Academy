@@ -67,6 +67,18 @@ def test_fx_summary_reports_reference_month(synth_external, tmp_path, write_usd_
     assert (fx.scores["month"] == pd.Timestamp("2024-12-01")).all() if len(fx.scores) else True
 
 
+def test_build_fx_scores_use_the_same_reference_month(synth_external, tmp_path, write_usd_krw_daily):
+    # 기준월을 패널 마지막 달보다 앞으로 주면 레짐과 세그먼트 점수가 모두 그 달이어야 한다
+    from imradar.pipelines.fx import build_fx
+
+    write_usd_krw_daily(tmp_path)
+    panel = _panel_with_fx(synth_external)
+    as_of = pd.Timestamp("2024-06-01")
+    fx = build_fx(panel, str(tmp_path), as_of=as_of)
+    assert fx.summary["month"] == "2024-06" and fx.regime.as_of == as_of
+    assert len(fx.scores) and (fx.scores["month"] == as_of).all()
+
+
 def test_regime_is_none_without_any_fx_source():
     panel = pd.DataFrame({"segment_id": ["a"], "month": [pd.Timestamp("2024-01-01")], "FX총액": [1.0]})
     assert fx_monthly_from_panel(panel) is None

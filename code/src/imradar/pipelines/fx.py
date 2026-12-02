@@ -36,10 +36,12 @@ def build_fx(
 ) -> Optional[FxResult]:
     """FX 총액이 있는 패널에서 레짐(외부 일별 파일 우선, 없으면 패널 월별 환율)과 세그먼트 점수를 계산한다.
 
-    환율은 기준월 as_of(기본: 패널 마지막 달)까지만 쓴다.
+    환율과 세그먼트 점수 모두 기준월 as_of(기본: 패널 마지막 달)까지만 쓴다.
     """
     if "FX총액" not in panel_fe.columns:
         return None
+    if as_of is not None:
+        panel_fe = panel_fe[pd.to_datetime(panel_fe["month"]) <= pd.Timestamp(as_of)]
     regime = compute_fx_regime_from_external(panel_fe, external_dir, as_of=as_of)
     if regime is None:
         print("FX Radar skipped: FX regime data not available")

@@ -145,3 +145,14 @@ def test_segment_scores_apply_min_amount_and_quantile_grades():
     order = scores.sort_values("combined_priority", ascending=False)["priority_grade"].tolist()
     assert order == sorted(order)
     assert scores[["opportunity_score", "risk_score"]].notna().all().all()
+
+
+def test_tied_priorities_get_the_same_grade():
+    from imradar.models.fx_regime import assign_fx_grades
+
+    # 순위 비율(높은 순, 동점은 최상위 순위): 0, 0.2, 0.2, 0.6, 0.8 → A, B, B, C, D
+    assert assign_fx_grades([9.0, 5.0, 5.0, 3.0, 1.0]) == ["A", "B", "B", "C", "D"]
+    # 정렬하지 않은 입력도 값의 순위로 정한다
+    assert assign_fx_grades([1.0, 5.0, 9.0, 5.0, 3.0]) == ["D", "B", "A", "B", "C"]
+    assert assign_fx_grades([2.0, 2.0]) == ["A", "A"]
+    assert assign_fx_grades([]) == []

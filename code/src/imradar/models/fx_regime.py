@@ -780,15 +780,22 @@ def compute_fx_segment_scores(
     result_df = result_df.sort_values(
         ["combined_priority", segment_col], ascending=[False, True], kind="mergesort"
     ).reset_index(drop=True)
-    result_df["priority_grade"] = assign_fx_grades(len(result_df), grade_shares)
+    result_df["priority_grade"] = assign_fx_grades(result_df["combined_priority"], grade_shares)
     return result_df
 
 
-def assign_fx_grades(n: int, shares: Tuple[float, ...] = (0.2, 0.3, 0.3, 0.2)) -> List[str]:
-    """순위(0 = 최우선)대로 정렬된 n개 행의 등급. shares는 A, B, C, D 비율(합 1). 순위 비율 i/n로 나눈다."""
+def assign_fx_grades(priority, shares: Tuple[float, ...] = (0.2, 0.3, 0.3, 0.2)) -> List[str]:
+    """우선순위 값(클수록 우선)의 등급. shares는 A, B, C, D 비율(합 1).
+
+    순위 비율 (순위 - 1) / n으로 나누고, 동점은 가장 높은 순위를 함께 써서 같은 등급이 된다.
+    """
+    pr = pd.Series(np.asarray(priority, dtype="float64"))
+    n = len(pr)
     labels = "ABCD"[:len(shares)]
     bounds = np.cumsum(shares)
-    return [labels[min(int(np.searchsorted(bounds, i / n, side="right")), len(labels) - 1)] for i in range(n)]
+    pos = (pr.rank(ascending=False, method="min").to_numpy() - 1) / max(n, 1)
+    idx = np.minimum(np.searchsorted(bounds, pos, side="right"), len(labels) - 1)
+    return [labels[i] for i in idx]
 
 
 def generate_fx_recommended_actions(
