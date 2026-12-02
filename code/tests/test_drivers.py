@@ -84,6 +84,12 @@ def test_baseline_predictor_gets_month_over_month_change_line(setup):
     wl = watchlist.assign(model=["persistence", "lgbm", "persistence"])
     d2 = build_drivers(wl, panel, registry, targets, M).set_index(["segment_id", "kpi"])
     assert d2.loc[("s", "예금총잔액"), "driver_kind"] == "mom_change"
+    # 운영 경보 표의 model 열은 레지스트리 라벨(forecasting.model_label)이라 기준선은 naive·seasonal_naive
+    for label in ("naive", "seasonal_naive"):
+        d3 = build_drivers(watchlist.assign(model=label), panel, registry, targets, M).set_index(["segment_id", "kpi"])
+        assert (d3["driver_kind"] == "mom_change").all()
+    d4 = build_drivers(watchlist.assign(model="lgbm_delta_log"), panel, registry, targets, M)
+    assert d4.set_index(["segment_id", "kpi"]).loc[("s", "예금총잔액"), "driver_kind"] == "contrib"
 
 
 def test_change_sentence_splits_customers_and_amount_per_customer():
