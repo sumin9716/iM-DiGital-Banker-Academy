@@ -17,6 +17,7 @@ import pandas as pd
 from imradar.config import RadarConfig
 from imradar.features.kpi import inverse_target_transform
 from imradar.features.lags import add_lag_features
+from imradar.features.version import FEATURE_VERSION, check_model_feature_version
 from imradar.models.forecast_ensemble import (
     ENSEMBLE_DEPS_AVAILABLE,
     evaluate_ensemble,
@@ -111,7 +112,8 @@ def train_models(
     model_targets: Dict[str, str],
     cfg: RadarConfig,
     *,
-    model_dir: str,
+    save_dir: str,
+    load_dir: Optional[str] = None,
     skip_train: bool = False,
     strategy: str = "lgbm",
     train_end: Optional[pd.Timestamp] = None,
@@ -122,9 +124,15 @@ def train_models(
     ensemble_trials: int = 30,
     ensemble_timeout: int = 300,
     ensemble_fs: bool = False,
+    panel_feature_version: str = FEATURE_VERSION,
     on_saved: Optional[Callable[[str], None]] = None,
 ) -> TrainResult:
-    """KPI × horizon마다 모델을 학습해 model_dir에 저장하고 평가한다. skip_train이면 model_dir에 있는 모델을 읽는다."""
+    """KPI × horizon마다 모델을 학습해 save_dir에 저장하고 평가한다.
+
+    skip_train이면 학습하지 않고 load_dir(기본 save_dir)에서 읽는다. LightGBM 모델 파일이 없으면
+    FileNotFoundError, 모델의 피처 버전이 panel_feature_version과 다르면 FeatureVersionMismatch를 낸다.
+    """
+    load_dir = load_dir or save_dir
     best_model_map: Dict[Tuple[str, int], str] = {}
     ml_r2_map: Dict[Tuple[str, int], Dict[str, float]] = {}
     if strategy == "auto":
@@ -142,8 +150,10 @@ def train_models(
             on_saved(path)
 
     def _load(path: str) -> Any:
+        model = _load_pickle(path)
+        check_model_feature_version(model, panel_feature_version, label=os.path.basename(path))
         loaded.append(path)
-        return _load_pickle(path)
+        return model
 
     registry: ModelRegistry = {}
     metrics_rows = []
@@ -161,12 +171,12 @@ def train_models(
             else:
                 use_ensemble = strategy == "ensemble"
             if use_ensemble:
-                ensemble_path = os.path.join(model_dir, model_file_name(kpi, h, "ensemble"))
-                if skip_train and not os.path.exists(ensemble_path):
+                ensemble_load_path = os.path.join(load_dir, model_file_name(kpi, h, "ensemble"))
+                if skip_train and not os.path.exists(ensemble_load_path):
                     # 저장된 앙상블이 없으면 LightGBM으로 넘어간다
                     use_ensemble = False
                 elif skip_train:
-                    em = _load(ensemble_path)
+                    em = _load(ensemble_load_path)
                 else:
                     em = train_ensemble_forecast(
                         panel_fe,
@@ -180,6 +190,7 @@ def train_models(
                         use_feature_selection=ensemble_fs,
                         verbose=False,
                     )
+                    ensemble_path = os.path.join(save_dir, model_file_name(kpi, h, "ensemble"))
                     with open(ensemble_path, "wb") as f:
                         pickle.dump(em, f)
                     trained.append(ensemble_path)
@@ -194,8 +205,13 @@ def train_models(
                     registry[(kpi, h)] = {"type": "ensemble", "model": em}
                     continue
 
-            model_path = os.path.join(model_dir, model_file_name(kpi, h, "lgbm"))
-            if skip_train and os.path.exists(model_path):
+            if skip_train:
+                model_path = os.path.join(load_dir, model_file_name(kpi, h, "lgbm"))
+                if not os.path.exists(model_path):
+                    raise FileNotFoundError(
+                        f"--skip_train: 모델 파일이 없습니다: {model_path}. "
+                        "다른 폴더의 모델을 쓰려면 --model_dir를 주세요."
+                    )
                 fm = _load(model_path)
             else:
                 fm = train_lgbm_forecast(
@@ -205,6 +221,7 @@ def train_models(
                     categorical_cols=categorical_cols,
                     train_end_month=train_end,
                 )
+                model_path = os.path.join(save_dir, model_file_name(kpi, h, "lgbm"))
                 with open(model_path, "wb") as f:
                     pickle.dump(fm, f)
                 trained.append(model_path)

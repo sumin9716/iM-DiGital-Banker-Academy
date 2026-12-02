@@ -85,7 +85,7 @@ def _make_synth_raw(n_seg: int = 8, seed: int = 0, start: str = "2022-01", end: 
     return pd.DataFrame(rows)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def make_synth_raw():
     """합성 원천 DataFrame을 만드는 함수."""
     return _make_synth_raw
@@ -122,7 +122,7 @@ def _write_usd_krw_daily(directory, start: str = "2021-06-01", end: str = "2025-
     return path
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def write_usd_krw_daily():
     """일별 환율 CSV를 주어진 폴더에 쓰는 함수."""
     return _write_usd_krw_daily

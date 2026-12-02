@@ -1,0 +1,206 @@
+"""run_mvp 전체 흐름(합성 원천): 원천 모드와 패널 모드의 동등성, 실행 기록, 모델 로드 규칙."""
+
+import functools
+import importlib.util
+import json
+import pickle
+import shutil
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+import imradar.pipelines.mvp as mvp
+import imradar.pipelines.render as render
+from imradar.data.panel_store import load_base_panel
+from imradar.features.version import FeatureVersionMismatch
+from imradar.pipelines.manifest import MANIFEST_NAME, StepFailed
+from imradar.pipelines.mvp import MvpOptions, run_mvp
+
+pytestmark = pytest.mark.slow
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "run_mvp.py"
+COMPARED_CSVS = [
+    "forecasts/segment_forecasts_next.csv",
+    "watchlist_alerts.csv",
+    "watchlist_drivers.csv",
+    "actions_top.csv",
+    "actions_enhanced.csv",
+]
+
+
+def _manifest(out_dir) -> dict:
+    return json.loads((Path(out_dir) / MANIFEST_NAME).read_text(encoding="utf-8"))
+
+
+def _raw_run(tmp_path_factory, name, external: bool, make_raw, write_daily):
+    base = tmp_path_factory.mktemp(name)
+    raw_csv = base / "raw.csv"
+    make_raw().to_csv(raw_csv, index=False, encoding="cp949")
+    ext_dir = None
+    if external:
+        ext_dir = base / "ext"
+        ext_dir.mkdir()
+        write_daily(ext_dir)
+    out_dir = base / "out"
+    res = run_mvp(MvpOptions(raw_csv=str(raw_csv), external_dir=str(ext_dir) if ext_dir else None, out_dir=str(out_dir)))
+    return out_dir, res
+
+
+@pytest.fixture(scope="module")
+def raw_ext_run(tmp_path_factory, make_synth_raw, write_usd_krw_daily):
+    return _raw_run(tmp_path_factory, "raw_ext", True, make_synth_raw, write_usd_krw_daily)
+
+
+@pytest.fixture(scope="module")
+def raw_plain_run(tmp_path_factory, make_synth_raw, write_usd_krw_daily):
+    return _raw_run(tmp_path_factory, "raw_plain", False, make_synth_raw, write_usd_krw_daily)
+
+
+def _panel_opts(raw_out, out_dir, **kw) -> MvpOptions:
+    return MvpOptions(
+        panel_path=str(Path(raw_out) / "segment_panel.parquet"),
+        skip_train=True,
+        model_dir=str(Path(raw_out) / "models"),
+        out_dir=str(out_dir),
+        **kw,
+    )
+
+
+def test_raw_run_writes_manifest_and_panel_meta(raw_ext_run):
+    out_dir, res = raw_ext_run
+    m = _manifest(out_dir)
+    assert m["status"] == "ok"
+    assert m["input"]["mode"] == "raw" and len(m["input"]["sha256"]) == 64
+    assert m["panel"]["feature_version"] == "v1" and m["panel"]["saved"]
+    outputs = set(m["outputs"])
+    assert {"segment_panel.parquet", "watchlist_alerts.csv", "fx_segment_scores.csv",
+            "dashboard/00_executive_summary.html", "dashboard/05_fx_radar.html"} <= outputs
+    assert len(m["models"]["trained"]) == 18 and m["models"]["loaded"] == []
+    assert m["stale_outputs"] == []
+    assert res.fx is not None and res.fx.regime.source == "external"
+    assert (Path(out_dir) / "segment_panel.meta.json").exists()
+
+
+def test_panel_mode_reproduces_raw_mode_outputs(raw_ext_run, tmp_path, monkeypatch):
+    raw_out, raw_res = raw_ext_run
+    # v1 rolling 피처는 행 순서에 의존하므로 원천 경로 순서로 읽어야 같은 피처가 나온다
+    monkeypatch.setattr(mvp, "load_base_panel", functools.partial(load_base_panel, legacy_order=True))
+
+    def _no_dl(*a, **k):
+        raise AssertionError("패널 모드에서는 딥러닝 예측을 읽지 않는다")
+
+    monkeypatch.setattr(mvp, "load_dl_predictions", _no_dl)
+    res = run_mvp(_panel_opts(raw_out, tmp_path))
+
+    pd.testing.assert_frame_equal(res.features.panel_fe, raw_res.features.panel_fe, check_exact=True)
+    for rel in COMPARED_CSVS:
+        pd.testing.assert_frame_equal(pd.read_csv(tmp_path / rel), pd.read_csv(raw_out / rel), check_exact=True)
+
+    m = _manifest(tmp_path)
+    assert m["status"] == "ok" and m["input"]["mode"] == "panel"
+    assert len(m["models"]["loaded"]) == 18 and m["models"]["trained"] == []
+    # 외부 일별 파일이 없으면 패널 월별 환율로 FX 레이더를 만든다
+    assert res.fx is not None and res.fx.regime.source == "panel"
+    assert res.fx.regime.fx_monthly["month"].max() == res.month
+    assert "dashboard/05_fx_radar.html" in m["outputs"]
+
+
+def test_panel_mode_does_not_overwrite_input_panel(raw_plain_run, tmp_path):
+    raw_out, _ = raw_plain_run
+    work = tmp_path / "work"
+    shutil.copytree(raw_out, work)
+    before = (work / "segment_panel.parquet").read_bytes()
+    run_mvp(_panel_opts(work, work))
+    assert (work / "segment_panel.parquet").read_bytes() == before
+    m = _manifest(work)
+    assert m["panel"]["saved"] is False
+    assert any("덮어쓰지" in n for n in m["notes"])
+
+
+def test_stale_outputs_are_reported_and_not_read(raw_plain_run, tmp_path):
+    raw_out, _ = raw_plain_run
+    out_dir = tmp_path / "out"
+    (out_dir / "dashboard").mkdir(parents=True)
+    # 이번 실행에서는 FX를 만들 수 없는데(환율 열 없음) 이전 실행의 FX 산출물이 남아 있는 상황
+    pd.DataFrame({"segment_id": ["STALE_SEGMENT_SENTINEL"], "fx_total": [1.0]}).to_csv(
+        out_dir / "fx_segment_scores.csv", index=False
+    )
+    (out_dir / "dashboard" / "05_fx_radar.html").write_text("old", encoding="utf-8")
+    res = run_mvp(_panel_opts(raw_out, out_dir))
+    assert res.fx is None
+    m = _manifest(out_dir)
+    assert set(m["stale_outputs"]) == {"fx_segment_scores.csv", "dashboard/05_fx_radar.html"}
+    html = (out_dir / "dashboard" / "00_executive_summary.html").read_text(encoding="utf-8")
+    assert "STALE_SEGMENT_SENTINEL" not in html
+
+
+def test_soft_step_failure_is_recorded_and_strict_aborts(raw_plain_run, tmp_path, monkeypatch):
+    raw_out, _ = raw_plain_run
+
+    def _broken_pdf(*a, **k):
+        raise RuntimeError("pdf broken")
+
+    monkeypatch.setattr(render, "generate_monthly_onepager", _broken_pdf)
+    run_mvp(_panel_opts(raw_out, tmp_path / "soft"))
+    m = _manifest(tmp_path / "soft")
+    assert m["status"] == "ok_with_warnings"
+    assert [w["step"] for w in m["warnings"]] == ["report.pdf"]
+
+    with pytest.raises(StepFailed, match="report.pdf"):
+        run_mvp(_panel_opts(raw_out, tmp_path / "strict", strict=True))
+    m = _manifest(tmp_path / "strict")
+    assert m["status"] == "failed" and "report.pdf" in m["error"]
+
+
+def test_skip_train_requires_model_files(raw_plain_run, tmp_path):
+    raw_out, _ = raw_plain_run
+    opts = _panel_opts(raw_out, tmp_path / "out")
+    opts.model_dir = str(tmp_path / "empty")
+    with pytest.raises(FileNotFoundError, match="--model_dir"):
+        run_mvp(opts)
+    assert _manifest(tmp_path / "out")["status"] == "failed"
+
+
+def test_skip_train_rejects_models_from_other_feature_version(raw_plain_run, tmp_path):
+    raw_out, _ = raw_plain_run
+    models = tmp_path / "models"
+    shutil.copytree(raw_out / "models", models)
+    victim = models / "lgbm_대출총잔액_h2.pkl"
+    fm = pickle.loads(victim.read_bytes())
+    fm.feature_version = "v0-test"
+    victim.write_bytes(pickle.dumps(fm))
+    opts = _panel_opts(raw_out, tmp_path / "out")
+    opts.model_dir = str(models)
+    with pytest.raises(FeatureVersionMismatch, match="lgbm_대출총잔액_h2.pkl"):
+        run_mvp(opts)
+
+
+def _load_script():
+    spec = importlib.util.spec_from_file_location("run_mvp_script", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_cli_requires_exactly_one_input():
+    parser = _load_script().build_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args([])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--raw_csv", "a.csv", "--panel_path", "p.parquet"])
+    args = parser.parse_args(["--panel_path", "p.parquet", "--skip_train", "--model_dir", "m", "--strict"])
+    assert args.panel_path == "p.parquet" and args.raw_csv is None and args.strict and args.model_dir == "m"
+
+
+def test_cli_panel_mode_runs_end_to_end(raw_plain_run, tmp_path):
+    raw_out, _ = raw_plain_run
+    out_dir = tmp_path / "cli"
+    _load_script().main([
+        "--panel_path", str(raw_out / "segment_panel.parquet"),
+        "--skip_train", "--model_dir", str(raw_out / "models"),
+        "--out_dir", str(out_dir), "--strict",
+    ])
+    m = _manifest(out_dir)
+    assert m["status"] == "ok"
+    assert m["args"]["panel_path"].endswith("segment_panel.parquet")
