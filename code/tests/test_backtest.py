@@ -3,11 +3,13 @@
 import importlib.util
 from pathlib import Path
 
+import lightgbm as lgb
 import numpy as np
 import pandas as pd
 import pytest
 
 from imradar.eval.backtest import (
+    HARNESS_COLS,
     LABEL_COLS,
     FunctionForecaster,
     forecast_table,
@@ -16,7 +18,7 @@ from imradar.eval.backtest import (
     split_origin,
 )
 from imradar.eval.baselines import Persistence, SeasonalNaive
-from imradar.eval.frames import Task, default_tasks, target_frame
+from imradar.eval.frames import Task, default_tasks, feature_columns, target_frame
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "backtest_models.py"
 M = pd.Timestamp
@@ -164,6 +166,36 @@ def test_backtest_selection_adopts_learned_model_only_when_it_beats_baselines(ta
     assert not sel.loc[("예금총잔액", 1, "bad"), "eligible"]
     chosen = res.chosen().set_index(["kpi", "horizon"])["model"]
     assert chosen.loc[("순유입", 1)] == "oracle"
+
+
+def test_feature_columns_exclude_harness_target_and_ids(target_panel, cfg):
+    f = target_frame(target_panel, "log1p_예금총잔액", 1)
+    cols = feature_columns(f, "log1p_예금총잔액", cfg.segment_keys)
+    assert not set(HARNESS_COLS) & set(cols)
+    assert not {"log1p_예금총잔액", "month", "segment_id"} & set(cols)
+    assert set(cfg.segment_keys) <= set(cols) and "log1p_예금총잔액__lag1" in cols
+
+
+def test_learned_model_plugs_into_harness(target_panel, cfg):
+    """학습 모델 후보 예: 로그 변화량(y_true - y_now)을 LightGBM으로 학습하고 y_now에 더해 되돌린다."""
+
+    def log_change(train, frame, task):
+        cols = feature_columns(train, task.target_col, cfg.segment_keys)
+        X = train[cols].copy()
+        Xt = frame[cols].copy()
+        for c in cfg.segment_keys:
+            X[c] = X[c].astype("category")
+            Xt[c] = pd.Categorical(Xt[c], categories=X[c].cat.categories)
+        m = lgb.LGBMRegressor(n_estimators=10, num_leaves=4, min_child_samples=3, n_jobs=1, verbose=-1)
+        m.fit(X, train["y_true"] - train["y_now"])
+        return frame["y_now"].to_numpy() + m.predict(Xt)
+
+    res = run_backtest(target_panel, [Persistence(), SeasonalNaive(), FunctionForecaster("lgbm_log_change", log_change)],
+                       horizons=(1,), train_ends=["2023-06", "2023-09"], window=3)
+    assert set(res.pooled["model"]) == {"persistence", "seasonal_naive", "lgbm_log_change"}
+    row = res.pooled.set_index(["subset", "model", "kpi", "horizon"]).loc[("all", "lgbm_log_change", "예금총잔액", 1)]
+    assert np.isfinite(row["wape"]) and row["n"] == 6 * 6
+    assert sorted(res.chosen()["kpi"]) == sorted(["예금총잔액", "순유입"])
 
 
 def _metric_rows(model_wapes, base_wapes):

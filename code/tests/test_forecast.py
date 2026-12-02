@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from imradar.config import RadarConfig
 from imradar.eval.frames import value_at
 from imradar.features.kpi import inverse_target_col
 from imradar.features.version import FEATURE_VERSION
@@ -11,6 +12,8 @@ from imradar.models.forecast_ensemble import EnsembleModel, evaluate_ensemble
 from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast, predict_with_model, train_lgbm_forecast
 
 M = pd.Timestamp
+# 테스트용 작은 LightGBM(다른 작업과 CPU를 나눠 써도 금방 끝나도록)
+LIGHT = RadarConfig(lgbm_n_estimators=20, lgbm_num_leaves=7, lgbm_min_child_samples=5, lgbm_early_stopping_rounds=5)
 
 
 class _ColumnModel:
@@ -79,9 +82,9 @@ def test_evaluate_ensemble_uses_same_metric_block(target_panel):
                              test_start_month=M("2030-01-01")) == {}
 
 
-def test_train_lgbm_forecast_runs_without_external_columns(target_panel, cfg):
-    fm = train_lgbm_forecast(target_panel, kpi_col="log1p_예금총잔액", horizon=1,
-                             categorical_cols=cfg.segment_keys, train_end_month=M("2023-12-01"))
+def test_train_lgbm_forecast_runs_without_external_columns(target_panel):
+    fm = train_lgbm_forecast(target_panel, kpi_col="log1p_예금총잔액", horizon=1, cfg=LIGHT,
+                             categorical_cols=LIGHT.segment_keys, train_end_month=M("2023-12-01"))
     assert not {"log1p_예금총잔액", "month", "segment_id", "target__h1"} & set(fm.feature_cols)
     assert fm.feature_version == FEATURE_VERSION
     m = evaluate_forecast(target_panel, fm, test_start_month=M("2024-01-01"))
@@ -94,7 +97,7 @@ def test_train_lgbm_forecast_runs_without_external_columns(target_panel, cfg):
     np.testing.assert_allclose(np.log1p(raw), np.maximum(pred, 0.0))
 
 
-def test_train_lgbm_cv_scores_have_no_smape(target_panel, cfg):
-    fm = train_lgbm_forecast(target_panel, kpi_col="log1p_예금총잔액", horizon=1,
-                             categorical_cols=cfg.segment_keys, use_cv=True, cv_folds=2)
+def test_train_lgbm_cv_scores_have_no_smape(target_panel):
+    fm = train_lgbm_forecast(target_panel, kpi_col="log1p_예금총잔액", horizon=1, cfg=LIGHT,
+                             categorical_cols=LIGHT.segment_keys, use_cv=True, cv_folds=2)
     assert set(fm.cv_scores) == {"mae", "rmse", "r2"}

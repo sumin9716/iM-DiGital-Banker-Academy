@@ -103,6 +103,23 @@ def target_frame(
     return out.sort_values([group_col, time_col]).reset_index(drop=True)
 
 
+def feature_columns(
+    frame: pd.DataFrame,
+    target_col: str,
+    categorical_cols: Iterable[str] = (),
+    time_col: str = "month",
+    group_col: str = "segment_id",
+) -> List[str]:
+    """예측기가 피처로 쓸 수 있는 열: train_lgbm_forecast와 같은 규칙(숫자 열 + 범주 열, 학습 대상·월·식별 열 제외)에
+    하네스 열(HARNESS_COLS)을 더 뺀다."""
+    cats = set(categorical_cols)
+    drop = {target_col, time_col, group_col, "first_month", *HARNESS_COLS}
+    return [
+        c for c in frame.columns
+        if c not in drop and (c in cats or pd.api.types.is_numeric_dtype(frame[c]))
+    ]
+
+
 def score_frame(frame: pd.DataFrame, y_pred, target_col: str, seasonal: bool = True) -> Dict[str, float]:
     """target_frame 행과 예측(학습 대상 척도)으로 전체·관측·0이 아닌 행 지표 블록을 만든다."""
     has_cc = bool(frame["cc_now"].notna().any()) if len(frame) else False
