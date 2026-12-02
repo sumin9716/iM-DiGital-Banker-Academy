@@ -27,7 +27,7 @@
 | FX | `fx.build_fx(panel_fe, external_dir)` | 일별 환율 파일, 없으면 패널 `usd_krw_*` | `FxResult(regime, scores, summary)` |
 | 8 출력 | `render.render_outputs(RenderInputs, out_dir, manifest)` | 위 결과(메모리) | 대시보드 00~03·05, PDF |
 
-예측 한 번은 `forecasting.predict_model(entry, df)`(학습 대상 척도), 월별 원 단위 예측은 `alerting.predict_for_month(panel_fe, registry, kpi, month, horizon)`입니다. 백테스트는 이 두 함수와 `score_alerts_for_month`를 월별로 불러 씁니다.
+예측 한 번은 `forecasting.predict_model(entry, df)`(학습 대상 척도), 월별 원 단위 예측은 `alerting.predict_for_month(panel_fe, registry, kpi, month, horizon)`입니다. 예측 평가와 롤링 원점 백테스트는 아래 '평가와 백테스트'의 `imradar.eval`을 씁니다.
 
 ## 데이터 계약
 
@@ -51,6 +51,22 @@
 **`actions`** (`actions_top.csv`) — `month`, `segment_id`, `action_type`, `title`, `rationale`, `score`, 세그먼트 키 4열. `actions_enhanced.csv`는 `segment_id`, `month`, `action_type`, `title`, `rationale`, `cause_summary`, `score`, `urgency`, `category`.
 
 **`FxResult`** — `regime: FXRegimeResult`(`source`가 `"external"` 또는 `"panel"`), `scores`(`fx_segment_scores.csv`: `segment_id`, `month`, `FX총액`, `opportunity_score`, `risk_score`, ..., `priority_grade`, `combined_priority`), `summary`(경영 요약 환율 카드: `fx_level`, `trend`, `volatility`, `mom_pct`).
+
+## 평가와 백테스트 (`imradar.eval`)
+
+**평가 행** (`frames.target_frame(panel, target_col, h)`) — `pre_birth`가 아니고 t와 t+h 값이 있는 (세그먼트, 원점월 t) 행. 라벨과 계절 나이브는 행 위치가 아니라 월로 찾습니다. 붙는 열(`HARNESS_COLS`): `label_month`(t+h), `y_now`·`y_true`·`y_snaive`(학습 대상 척도. `y_snaive`는 t+h-12월 값, 없으면 `y_now`), `y_now_raw`·`y_true_raw`(원 척도, 백만원), `cc_now`·`cc_true`(t, t+h 고객 수). 0으로 채운 무관측 월은 실제 0으로 평가합니다.
+
+**지표 블록** (`metrics.forecast_metric_block`, 키 `BLOCK_KEYS`) — 학습 대상 척도: `n`, `mae`, `rmse`, `r2`, `r2_naive`, `skill`(1 − MSE/MSE_지속성), `medae_log`·`medae_log_naive`(중앙 |Δlog|), `win_rate`(지속성보다 오차가 작은 행 비율). 원 척도: `wape`, `wape_naive`, `sum_ratio`(예측합/실측합), `smape_pct`(보조, 0/0은 오차 0), `zero_frac`(실측 0 비율). 계절 나이브를 주면 `r2_snaive`, `wape_snaive`. 부분집합은 접두어로 구분합니다: 없음 = 전체 행, `obs_` = 관측→관측(t, t+h 고객 수 > 0), `pos_` = 0이 아닌→0이 아닌 값(금액 KPI는 양수→양수, 순유입은 부호가 바뀌어도 포함). 세그먼트 상대오차는 `pos_medae_log`/`pos_medae_log_naive`, `pos_win_rate`로 봅니다.
+
+`models.forecast_lgbm.evaluate_forecast`, `forecast_ensemble.evaluate_ensemble`, `scripts/evaluate_models.py`(→ `model_evaluation.csv`, 식별 열 → `metrics.REPRESENTATIVE_COLS` → 나머지)가 이 블록을 씁니다. MAPE와 분수 SMAPE(`smape`), 로그 척도 `wmape`는 없앴습니다.
+
+**롤링 원점 백테스트** (`backtest.run_backtest(panel, candidates, ...)`, CLI `scripts/backtest_models.py`)
+- 학습 종료월 `train_ends`(기본 2023-09, 2023-12, 2024-03, 2024-06)마다 후보를 학습하고 직후 `window`(기본 3)개월을 원점월로 평가. 학습 행은 원점월 ≤ 학습 종료, 라벨 월 ≤ 학습 종료 + 1개월(h>1 엠바고).
+- 후보: `name`, `fit(train, task)`, `predict(frame, task)` → 학습 대상 척도 예측(`output_scale = "raw"`면 원 척도). `train`·`frame`은 평가 행이고 `frame`에서는 `LABEL_COLS`(`y_true`, `y_true_raw`, `cc_true`)를 뺍니다. 하네스 열은 피처로 쓰면 안 됩니다. `task`는 `Task(kpi, target_col, horizon)`. 함수 `fn(train, frame, task)`는 `FunctionForecaster(name, fn)`로 감쌉니다. 기준선: `baselines.Persistence`, `baselines.SeasonalNaive`.
+- `forecast_table` — 원점월별 예측 테이블(`TABLE_COLS`): `model`, `kpi`, `target_col`, `horizon`, `train_end`, `segment_id`, `month`(원점월 t), `target_month`(t+h), `y_now`·`y_true`·`y_pred`(원 척도), `*_t`(학습 대상 척도), `cc_now`, `cc_true`. 경보·추천 백테스트도 이 표에서 시작합니다.
+- `score_table` — 창별(`model, kpi, horizon, train_end`)·통합(`model, kpi, horizon`) 지표 블록, 긴 형식(`subset` = `all`/`obs`/`pos`).
+- `select_models` — KPI × horizon마다 통합 WAPE가 가장 낮은 기준선을 기준(`ref_model`)으로 두고, 학습 모델은 통합 WAPE가 기준보다 낮고 공통 창의 과반에서 기준보다 낮을 때만 `eligible`. `chosen`은 eligible 중 통합 WAPE가 가장 낮은 모델, 없으면 기준입니다.
+- 출력: `backtest_windows.csv`, `backtest_pooled.csv`, `backtest_selection.csv`, `backtest_fits.csv`(학습·평가 행 수와 월 범위), `backtest_config.json`, `--save_predictions`면 `backtest_predictions.parquet`.
 
 ## 실행 기록과 버전
 
