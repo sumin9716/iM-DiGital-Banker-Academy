@@ -169,6 +169,19 @@ class RadarConfig:
         "jeonse_to_sale_ratio",
     ])
 
+    # 발표 시차가 있어 그 달 말에 값을 알 수 없는 외부지표. 같은 달 값은 모델 피처에서 빼고
+    # __lag1~3만 쓴다(features.selection). 분류는 공개 일정에 대한 일반 지식에 기반한 추정이다.
+    # 무역(관세청 수출입): 익월 1일·15일 발표. 주택가격·전세·아파트 거래량: 익월 중순 이후 발표.
+    macro_late_cols: List[str] = field(default_factory=lambda: [
+        "export_amt", "import_amt", "trade_balance",
+        "export_mom_pct", "export_yoy_pct", "export_ma3",
+        "import_mom_pct", "import_yoy_pct", "import_ma3",
+        "housing_price_idx", "housing_price_mom", "housing_price_yoy",
+        "jeonse_price_idx", "jeonse_price_mom", "jeonse_price_yoy",
+        "apt_transaction_vol", "apt_vol_mom", "apt_vol_yoy", "apt_vol_ma3",
+        "jeonse_to_sale_ratio",
+    ])
+
     # 거시경제 변수 Lag 기간
     macro_lag_periods: List[int] = field(default_factory=lambda: [1, 2, 3])
 
