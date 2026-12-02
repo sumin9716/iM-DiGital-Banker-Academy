@@ -86,6 +86,11 @@
 - `select_models` — KPI × horizon마다 통합 WAPE가 가장 낮은 기준선을 기준(`ref_model`)으로 두고, 학습 모델은 통합 WAPE가 기준보다 낮고 공통 창의 과반에서 기준보다 낮을 때만 `eligible`. `chosen`은 eligible 중 통합 WAPE가 가장 낮은 모델, 없으면 기준입니다.
 - 출력: `backtest_windows.csv`, `backtest_pooled.csv`, `backtest_selection.csv`, `backtest_fits.csv`(학습·평가 행 수와 월 범위), `backtest_config.json`, `backtest_summary.json`(설정, 부분집합별 통합 지표, 전체 행 창별 지표, 선택표. 루트 `.gitignore`가 CSV를 무시하므로 커밋할 결과는 이 파일), `--save_predictions`면 `backtest_predictions.parquet`.
 
+**경보 백테스트** (`eval.alert_backtest`, CLI `scripts/backtest_alerts.py`) — 롤링 원점 예측 테이블의 h=1 행을 `alerting.harness_forecast_table`로 경보 입력으로 바꿔 경보 월(기본 2024-02~2024-09. 커밋 pkl은 2024-01이 표본 안이고, 라벨에 이후 3개월이 필요)마다 `score_alerts`를 적용합니다. 예측기는 `--candidates`(기준선, 스크립트 안에서 계산)와 `--predictions`(`backtest_models.py --save_predictions`의 parquet)로 넣고, 같은 규칙을 전월 실적 기준(`mom`, y_pred = y_prev)으로도 적용합니다.
+- 라벨(`shift_labels`, 하한은 경보 실질성 하한과 같음): `persistent`(이동 지속성: 당월 전월 대비 ±20% 이동이 이후 3개월 평균에서도 유지되고 |이동 금액| ≥ 하한. 당월 이동을 조건으로 쓰므로 '조기경보'가 아니라 '이동 지속성 탐지'이고 전월 대비 기준에 유리), `forward`(전향: 직전 3개월 평균 → 이후 3개월 평균 ±20%, 당월 이동 조건 없음). 라벨 하한과 경보 하한이 같아 하한으로 거른 만큼 정밀도가 기계적으로 오른다는 노트를 출력에 함께 남깁니다.
+- 지표(`evaluate_alerts`, 대상은 당월 관측 KPI 행 중 라벨이 정의된 행): 경보율, 정밀도(경보 방향과 라벨 방향 일치), 재현율, DROP/SPIKE별·심각도별 정밀도, 월별 워치리스트(`build_watchlist`) 상위 N 정밀도, EMPTY 건수와 그중 하한을 넘은 KPI에 하락 라벨이 있는 비율. `compare_bases`: 모델 기준과 전월 대비 기준 경보를 both / model_only / mom_only / opposite로 나눈 건수·정밀도.
+- 출력: `alert_backtest_summary.json`(설정·노트·요약·등급별·EMPTY·기준 비교, 커밋용), `alert_backtest.md`, `alert_backtest_monthly.csv`.
+
 ## 실행 기록과 버전
 
 - `run_manifest.json`(out_dir): `run_id`, 시각, `status`(`ok` / `ok_with_warnings` / `failed`), 인자, 입력 파일 크기·sha256, 패널 버전·크기·기간, 읽거나 학습한 모델, 이번 실행이 만든 파일(`outputs`), 실패한 단계(`warnings`), `stale_outputs`(out_dir에 남은 이전 실행 산출물), 라이브러리 버전, git 커밋. 대시보드·PDF처럼 실패해도 넘어가는 단계는 `manifest.soft("단계")`로 감싸고, `--strict`면 멈춥니다. 출력 단계는 디스크에 남은 파일이 아니라 이번 실행의 결과만 씁니다.
