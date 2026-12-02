@@ -5,6 +5,8 @@ from typing import Optional, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
+from imradar.utils import safe_float
+
 
 @dataclass
 class FXRegimeResult:
@@ -414,9 +416,9 @@ def compute_fx_opportunity_score(
     scores = {}
 
     # 1. FX 규모 점수 (로그 스케일 정규화)
-    fx_total = float(segment_row.get("FX총액", 0) or 0)
+    fx_total = safe_float(segment_row.get("FX총액"))
     # 대체 컬럼: log1p_FX총액__roll3_mean → 원래 스케일로 변환
-    fx_roll3_log = float(segment_row.get("log1p_FX총액__roll3_mean", 0) or 0)
+    fx_roll3_log = safe_float(segment_row.get("log1p_FX총액__roll3_mean"))
     if fx_roll3_log > 0:
         fx_ma3 = np.expm1(fx_roll3_log)  # log1p 역변환
     else:
@@ -431,8 +433,8 @@ def compute_fx_opportunity_score(
 
     # 2. 모멘텀 점수 - 대체 컬럼 사용
     # log1p_FX총액__mom (MoM 변화량), log1p_FX총액__yoy (YoY 변화량)
-    fx_mom_raw = float(segment_row.get("log1p_FX총액__mom", 0) or 0)
-    fx_yoy_raw = float(segment_row.get("log1p_FX총액__yoy", 0) or 0)
+    fx_mom_raw = safe_float(segment_row.get("log1p_FX총액__mom"))
+    fx_yoy_raw = safe_float(segment_row.get("log1p_FX총액__yoy"))
 
     # log 스케일 변화량을 퍼센트로 변환 (대략 변환)
     fx_mom = fx_mom_raw * 100  # log 변화를 % 근사
@@ -445,19 +447,19 @@ def compute_fx_opportunity_score(
     scores["momentum"] = (mom_score * 0.6 + yoy_score * 0.4)
 
     # 3. 교차판매 기회 점수
-    util_rate = float(segment_row.get("한도소진율", 0) or 0)
-    net_inflow = float(segment_row.get("순유입", 0) or 0)
-    digital_share = float(segment_row.get("디지털비중", 0) or 0)
+    util_rate = safe_float(segment_row.get("한도소진율"))
+    net_inflow = safe_float(segment_row.get("순유입"))
+    digital_share = safe_float(segment_row.get("디지털비중"), default=np.nan)
     # 대체 컬럼: log1p_대출총잔액__mom
-    loan_growth_raw = float(segment_row.get("log1p_대출총잔액__mom", 0) or 0)
+    loan_growth_raw = safe_float(segment_row.get("log1p_대출총잔액__mom"))
     loan_growth = loan_growth_raw * 100  # log 변화를 % 근사
 
     # 한도소진율 높음 = 운영자금 필요 = 기회
     util_score = min(100, util_rate * 100)
     # 순유입 양호 = 자금력 있음
     inflow_score = 50 + min(50, max(-50, net_inflow / 1e8 * 10))
-    # 디지털 비중 낮음 = 전환 유도 기회
-    digital_opp = max(0, (1 - digital_share) * 100)
+    # 디지털 비중 낮음 = 전환 유도 기회(비중을 모르면 신호 없음)
+    digital_opp = 0.0 if np.isnan(digital_share) else max(0.0, (1 - digital_share) * 100)
     # 대출 성장 = 사업 확장 신호
     loan_score = min(100, max(0, (loan_growth + 20) * 2.5))
 
@@ -535,8 +537,8 @@ def compute_fx_risk_score(
     risk_factors = []
 
     # 1. FX 급감/변곡 점수 - 대체 컬럼 사용
-    fx_mom_raw = float(segment_row.get("log1p_FX총액__mom", 0) or 0)
-    fx_yoy_raw = float(segment_row.get("log1p_FX총액__yoy", 0) or 0)
+    fx_mom_raw = safe_float(segment_row.get("log1p_FX총액__mom"))
+    fx_yoy_raw = safe_float(segment_row.get("log1p_FX총액__yoy"))
     fx_mom = fx_mom_raw * 100  # log 변화를 % 근사
     fx_yoy = fx_yoy_raw * 100
 
@@ -568,9 +570,9 @@ def compute_fx_risk_score(
     stress_score = 0
 
     # 순유입 악화
-    net_inflow = float(segment_row.get("순유입", 0) or 0)
+    net_inflow = safe_float(segment_row.get("순유입"))
     # 대체: slog1p_순유입__mom 사용
-    net_mom_raw = float(segment_row.get("slog1p_순유입__mom", 0) or 0)
+    net_mom_raw = safe_float(segment_row.get("slog1p_순유입__mom"))
     net_mom = net_mom_raw * 100  # log 변화를 % 근사
     if net_inflow < 0:
         stress_score += 25
@@ -579,7 +581,7 @@ def compute_fx_risk_score(
             risk_factors.append("순유입 급락")
 
     # 한도소진율 급등
-    util_rate = float(segment_row.get("한도소진율", 0) or 0)
+    util_rate = safe_float(segment_row.get("한도소진율"))
     if util_rate > 0.8:
         stress_score += 30
         risk_factors.append(f"한도소진율 위험 ({util_rate:.0%})")
@@ -587,7 +589,7 @@ def compute_fx_risk_score(
         stress_score += 15
 
     # 예금 감소 - 대체 컬럼 사용
-    deposit_mom_raw = float(segment_row.get("log1p_예금총잔액__mom", 0) or 0)
+    deposit_mom_raw = safe_float(segment_row.get("log1p_예금총잔액__mom"))
     deposit_mom = deposit_mom_raw * 100  # log 변화를 % 근사
     if deposit_mom < -10:
         stress_score += 20
@@ -766,11 +768,11 @@ def generate_fx_recommended_actions(
     is_downtrend = "Downtrend" in regime
     is_high_vol = "HighVol" in volatility or "HighVol" in regime
 
-    digital_share = float(segment_row.get("디지털비중", 0) or 0)
-    fx_total = float(segment_row.get("FX총액", 0) or 0)
+    digital_share = safe_float(segment_row.get("디지털비중"), default=np.nan)
+    fx_total = safe_float(segment_row.get("FX총액"))
     age_group = str(segment_row.get("연령대", ""))
     job_group = str(segment_row.get("직업군", ""))
-    net_inflow = float(segment_row.get("순유입", 0) or 0)
+    net_inflow = safe_float(segment_row.get("순유입"))
 
     # 1. 긴급 리스크 대응
     if risk_score >= 80:

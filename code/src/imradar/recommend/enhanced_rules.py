@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
+from imradar.utils import safe_float
 
 
 @dataclass
@@ -62,14 +63,7 @@ ACTION_METADATA = {
 }
 
 
-def _safe_float(val, default=0.0) -> float:
-    """안전한 float 변환"""
-    try:
-        if pd.isna(val):
-            return default
-        return float(val)
-    except (ValueError, TypeError):
-        return default
+_safe_float = safe_float
 
 
 def _safe_pct_change(cur: float, future: float, min_base: float = 1.0, cap: float = 5.0) -> float:
@@ -185,7 +179,8 @@ def generate_enhanced_actions(
     # 파생 지표
     util_rate = _safe_float(row.get("한도소진율", 0))
     util_rate = min(max(util_rate, 0.0), 5.0)
-    digital_share = _safe_float(row.get("디지털비중", 0))
+    # 비중 결측은 '낮음'이 아니라 알 수 없음(비교가 거짓이라 비중 규칙이 발동하지 않음)
+    digital_share = _safe_float(row.get("디지털비중"), default=np.nan)
 
     # Lag 값들 (추세 계산용)
     dep_lag1 = _safe_float(row.get("예금총잔액_lag1"))

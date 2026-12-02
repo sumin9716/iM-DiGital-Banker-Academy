@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
+from imradar.utils import safe_float
 
 
 @dataclass
@@ -96,14 +97,14 @@ def generate_actions_for_row(
     pct_card = pct_delta("카드총사용")
 
     # Basic derived metrics
-    util = float(row.get("한도소진율", 0.0) or 0.0)
-    util = min(max(util, 0.0), 5.0)
-    net = float(row.get("순유입", 0.0) or 0.0)
-    dig_share = float(row.get("디지털비중", 0.0) or 0.0)
-    auto_share = float(row.get("자동이체비중", 0.0) or 0.0)
+    util = min(max(safe_float(row.get("한도소진율")), 0.0), 5.0)
+    net = safe_float(row.get("순유입"))
+    # 비중 결측은 '낮음'이 아니라 알 수 없음(비교가 거짓이라 비중 규칙이 발동하지 않음)
+    dig_share = safe_float(row.get("디지털비중"), default=np.nan)
+    auto_share = safe_float(row.get("자동이체비중"), default=np.nan)
 
     # 자산 규모 정보
-    cur_dep = float(row.get("예금총잔액", 0) or 0)
+    cur_dep = safe_float(row.get("예금총잔액"))
     tier = "VIP" if cur_dep >= 1e9 else ("우수" if cur_dep >= 1e8 else "일반")
 
     # Thresholds from config
@@ -227,10 +228,10 @@ def generate_fx_actions_for_regime(
     month = row.get("month", pd.Timestamp.now())
 
     # 세그먼트 특성
-    fx_total = float(row.get("FX총액", 0) or 0)
-    digital_share = float(row.get("디지털비중", 0) or 0)
-    util_rate = float(row.get("한도소진율", 0) or 0)
-    net_inflow = float(row.get("순유입", 0) or 0)
+    fx_total = safe_float(row.get("FX총액"))
+    digital_share = safe_float(row.get("디지털비중"), default=np.nan)
+    util_rate = safe_float(row.get("한도소진율"))
+    net_inflow = safe_float(row.get("순유입"))
     grade = row.get("법인_고객등급", "")
     dedicated = row.get("전담고객여부", "")
 
