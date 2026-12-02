@@ -15,6 +15,8 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
+from imradar.features.kpi import UTIL_RATE_CAVEAT, format_util_rate
+from imradar.utils import safe_float
 
 
 @dataclass
@@ -62,14 +64,7 @@ ACTION_METADATA = {
 }
 
 
-def _safe_float(val, default=0.0) -> float:
-    """안전한 float 변환"""
-    try:
-        if pd.isna(val):
-            return default
-        return float(val)
-    except (ValueError, TypeError):
-        return default
+_safe_float = safe_float
 
 
 def _safe_pct_change(cur: float, future: float, min_base: float = 1.0, cap: float = 5.0) -> float:
@@ -185,7 +180,8 @@ def generate_enhanced_actions(
     # 파생 지표
     util_rate = _safe_float(row.get("한도소진율", 0))
     util_rate = min(max(util_rate, 0.0), 5.0)
-    digital_share = _safe_float(row.get("디지털비중", 0))
+    # 비중 결측은 '낮음'이 아니라 알 수 없음(비교가 거짓이라 비중 규칙이 발동하지 않음)
+    digital_share = _safe_float(row.get("디지털비중"), default=np.nan)
 
     # Lag 값들 (추세 계산용)
     dep_lag1 = _safe_float(row.get("예금총잔액_lag1"))
@@ -348,7 +344,9 @@ def generate_enhanced_actions(
     # 3. 리스크 관리 액션
 
     # 3-1. 유동성 스트레스 (조건 완화)
-    if util_rate >= 0.6 or (util_rate >= 0.4 and cur_net < 0):
+    if util_rate >= cfg.enhanced_liquidity_util_threshold or (
+        util_rate >= cfg.enhanced_liquidity_util_outflow_threshold and cur_net < 0
+    ):
         score = (util_rate * 50 + max(-cur_net / 1e8 * 5, 0) + alert_severity * 20) * base_weight
         net_eok = abs(cur_net) / 1e8
 
@@ -357,10 +355,10 @@ def generate_enhanced_actions(
             month=month,
             action_type="LIQUIDITY_STRESS",
             title="🚨 유동성 점검 필요",
-            rationale=f"한도소진율 {util_rate:.0%} + 순유출 {net_eok:,.1f}억원 → 긴급 한도 리프레시/운영자금 지원 검토",
-            cause_summary=f"한도소진율 {util_rate:.0%} | 순유출 {net_eok:,.1f}억원",
+            rationale=f"한도소진율 {format_util_rate(util_rate)}({UTIL_RATE_CAVEAT}) + 순유출 {net_eok:,.1f}억원 → 긴급 한도 리프레시/운영자금 지원 검토",
+            cause_summary=f"한도소진율 {format_util_rate(util_rate)} | 순유출 {net_eok:,.1f}억원",
             score=score,
-            urgency="CRITICAL" if util_rate >= 0.8 else "HIGH",
+            urgency="CRITICAL" if util_rate >= cfg.liquidity_critical_util_threshold else "HIGH",
             category="RISK_MGMT",
         ))
 

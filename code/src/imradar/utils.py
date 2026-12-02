@@ -101,6 +101,16 @@ def month_add(m: pd.Timestamp, k: int) -> pd.Timestamp:
 
 
 # Value Transformations
+def safe_float(val, default: float = 0.0) -> float:
+    """숫자로 바꾸고, None·NaN·변환 불가 값이면 default. float(x or 0)은 NaN을 거르지 못한다."""
+    try:
+        if val is None or pd.isna(val):
+            return default
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
 def signed_log1p(x: np.ndarray) -> np.ndarray:
     """Signed log1p transformation for values that can be negative."""
     return np.sign(x) * np.log1p(np.abs(x))

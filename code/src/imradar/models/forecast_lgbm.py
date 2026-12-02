@@ -13,6 +13,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import TimeSeriesSplit
 
 from imradar.config import RadarConfig
+from imradar.features.selection import non_feature_cols
 from imradar.features.version import FEATURE_VERSION, LEGACY_FEATURE_VERSION
 
 
@@ -142,11 +143,11 @@ def train_lgbm_forecast(
 
     # Feature selection: use numeric engineered features + static cats + time features
     base_drop = {kpi_col, f"target__h{horizon}"}
-    ignore_cols = {time_col, "first_month"}
+    ignore_cols = {time_col, group_col} | non_feature_cols(cfg)
     exclude = base_drop | ignore_cols
 
     # Candidate features: all columns excluding obvious non-features
-    feature_cols = [c for c in data.columns if c not in exclude and c not in {"segment_id"}]
+    feature_cols = [c for c in data.columns if c not in exclude]
     if categorical_cols is None:
         categorical_cols = []
     feature_cols = [c for c in feature_cols if (c in categorical_cols) or (pd.api.types.is_numeric_dtype(data[c]))]

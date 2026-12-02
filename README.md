@@ -95,8 +95,10 @@ python scripts/monitoring_report.py      # 최근 6개월 대비 PSI 점검 → 
 
 ```bash
 python scripts/run_mvp.py --raw_csv <iMbank_data.csv.csv 경로> --external_dir <외부 데이터 폴더>
-python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --skip_train --model_dir outputs/models --out_dir <출력 폴더>
+python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --out_dir <출력 폴더>
 ```
+
+커밋된 모델은 v1 피처로 학습한 것이라 현재 코드(v2)에서는 `--skip_train --model_dir outputs/models`로 불러오지 못하고 멈춥니다. 위처럼 `--skip_train` 없이 실행해 다시 학습합니다.
 
 ## 팀
 
@@ -116,10 +118,13 @@ python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --skip_trai
 
 ## 한계
 
-- 원본 데이터가 저장소에 없어 집계 단계(고객 단위 → 세그먼트-월)는 이 저장소만으로 다시 실행할 수 없습니다. 그 뒤 단계는 커밋된 패널로 실행할 수 있습니다(`--panel_path`). 커밋된 패널의 기초 열을 원천 경로와 같은 행 순서로 읽어 현재 코드로 다시 계산하면 패널 383열이 모두 재현됩니다(`code/tests/test_golden_panel.py`). `--panel_path` 실행은 (세그먼트, 월) 순서로 읽기 때문에, 아래 rolling 결함이 고쳐지기 전까지는 rolling 피처 값이 커밋된 패널과 조금 다르고 예측·경보도 그만큼 달라집니다.
+- 원본 데이터가 저장소에 없어 집계 단계(고객 단위 → 세그먼트-월)는 이 저장소만으로 다시 실행할 수 없습니다. 그 뒤 단계는 커밋된 패널로 실행할 수 있습니다(`--panel_path`). 커밋된 패널과 모델은 발표 당시 피처 정의(v1)로 만든 것이고, 현재 코드는 v2입니다(rolling 피처를 세그먼트 안에서 계산, 변화 피처를 차분으로 변경, 관측 플래그 `is_observed` 추가). 커밋된 패널의 기초 열로 다시 계산하면 정의가 바뀌지 않은 열은 커밋 값과 같고 바뀐 열은 새 정의를 따릅니다(`code/tests/test_golden_panel.py`). 커밋된 모델(v1)은 `--skip_train`에서 버전 불일치로 멈추므로 다시 학습해야 합니다.
 - 커밋된 `code/outputs/dashboard/03_risk_watchlist.html`은 심각도 표시 오류를 고치기 전에 만든 파일이라, 44건이 모두 "참고 (0.0%)"로 나오고 긴급·주의 건수가 0으로 표시됩니다. `run_mvp.py`를 다시 실행하면 CRITICAL은 긴급, HIGH는 주의로 표시됩니다.
 - R²와 RMSE는 log1p/signed log1p로 변환한 척도에서 계산한 값입니다. 코드가 계산하는 SMAPE는 0~2 범위의 비율입니다. 카드총사용 1개월 평가에서는 대상의 약 50%가 실제값 0이라 SMAPE가 1.17로 나옵니다. 발표 자료의 "SMAPE 1.17%"는 이 비율을 퍼센트로 적은 것입니다.
-- `add_rolling_features`는 세그먼트별로 한 달 미룬 값에 rolling을 세그먼트 구분 없이 적용하므로, 각 세그먼트의 처음 몇 달(창 길이 - 1개월)은 앞 세그먼트의 값이 섞인 평균·표준편차가 됩니다. 결과를 위치 기준 인덱스로 되돌려 넣기 때문에 입력 행이 (세그먼트, 월) 순서로 정렬되어 있지 않으면 다른 행에 값이 들어갑니다. 저장된 모델이 이 피처로 학습되어 있어 고친 뒤에는 모델을 다시 학습해야 합니다(커밋된 패널로 가능).
+- 커밋된 패널(v1)의 rolling 피처(`__roll3_mean` 등)는 세그먼트 경계를 넘어 계산돼 대부분 다른 세그먼트·달의 값이고, 변화 피처(`__mom` 등)는 로그값의 변화율이라 단위가 없었습니다. v2에서 고쳤고(rolling은 세그먼트 안 직전 w개월 통계, 변화 피처는 세그먼트 안 차분), 커밋된 모델·대시보드는 다시 만들기 전까지 v1 피처 기준입니다.
+- 패널은 세그먼트 첫 관측 뒤 고객이 없는 달의 값을 0으로 채웁니다. 이 행은 `is_observed=0`으로 구분하며, 경보·추천·평가에서 쓰는 정의는 `code/src/imradar/features/eligibility.py`에 있습니다.
+- 무역·주택 외부지표 20개는 발표 시차가 있어 같은 달 값은 모델 피처에서 빼고 1~3개월 lag만 씁니다(`RadarConfig.macro_late_cols`, 발표 일정 분류는 추정). 외부지표 피처는 월마다 모든 세그먼트에 같은 값이라 세그먼트별 기여도로 해석할 때 주의해야 합니다.
+- `한도소진율`(대출총잔액 / 여신한도금액 합)은 한도가 있는 행의 약 80%가 1을 넘어 정의 확인이 필요합니다. 확인 전까지 화면에는 '100% 초과'로 표시하고, 이 지표로 낸 유동성 액션 근거에는 '정의 확인 중'을 붙입니다(규칙을 끌지는 PM 결정).
 - `run_mvp.py`의 계층 조정(`reconcile_forecasts`, `method="mint"`)은 상위 수준의 별도 예측 없이 하위 합계를 목표값으로 쓰기 때문에 조정량이 항상 0입니다. 음수 예측을 0으로 바꾸는 효과만 있는데, 기본 실행에서는 조정 대상 KPI(예금·대출·카드·디지털·FX)의 예측이 역변환 단계에서 이미 0 이상이라 결과가 바뀌지 않습니다.
 - 드리프트 점검의 PSI는 기준 기간과 현재 기간을 각각 다른 구간 경계로 나눠 계산하므로, 분포가 그대로 이동한 경우를 잡지 못합니다.
 - 딥러닝 실험(`scripts/deep_learning_models.py`)의 R²는 원 단위 값을 표준화해 계산하므로 위 LightGBM 표와 직접 비교할 수 없습니다.

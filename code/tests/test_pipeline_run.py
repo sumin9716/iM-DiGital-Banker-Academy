@@ -1,6 +1,5 @@
 """run_mvp 전체 흐름(합성 원천): 원천 모드와 패널 모드의 동등성, 실행 기록, 모델 로드 규칙."""
 
-import functools
 import importlib.util
 import json
 import pickle
@@ -12,8 +11,7 @@ import pytest
 
 import imradar.pipelines.mvp as mvp
 import imradar.pipelines.render as render
-from imradar.data.panel_store import load_base_panel
-from imradar.features.version import FeatureVersionMismatch
+from imradar.features.version import FEATURE_VERSION, FeatureVersionMismatch
 from imradar.pipelines.manifest import MANIFEST_NAME, StepFailed
 from imradar.pipelines.mvp import MvpOptions, run_mvp
 
@@ -72,7 +70,7 @@ def test_raw_run_writes_manifest_and_panel_meta(raw_ext_run):
     m = _manifest(out_dir)
     assert m["status"] == "ok"
     assert m["input"]["mode"] == "raw" and len(m["input"]["sha256"]) == 64
-    assert m["panel"]["feature_version"] == "v1" and m["panel"]["saved"]
+    assert m["panel"]["feature_version"] == FEATURE_VERSION and m["panel"]["saved"]
     outputs = set(m["outputs"])
     assert {"segment_panel.parquet", "watchlist_alerts.csv", "fx_segment_scores.csv",
             "dashboard/00_executive_summary.html", "dashboard/05_fx_radar.html"} <= outputs
@@ -84,8 +82,6 @@ def test_raw_run_writes_manifest_and_panel_meta(raw_ext_run):
 
 def test_panel_mode_reproduces_raw_mode_outputs(raw_ext_run, tmp_path, monkeypatch):
     raw_out, raw_res = raw_ext_run
-    # v1 rolling 피처는 행 순서에 의존하므로 원천 경로 순서로 읽어야 같은 피처가 나온다
-    monkeypatch.setattr(mvp, "load_base_panel", functools.partial(load_base_panel, legacy_order=True))
 
     def _no_dl(*a, **k):
         raise AssertionError("패널 모드에서는 딥러닝 예측을 읽지 않는다")

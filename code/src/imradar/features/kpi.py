@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
-from imradar.utils import inverse_log1p, inverse_signed_log1p, safe_log1p, signed_log1p
+from imradar.utils import inverse_log1p, inverse_signed_log1p, safe_float, safe_log1p, signed_log1p
 
 # 예측 모델의 학습 대상 컬럼(compute_kpis가 만드는 변환 컬럼).
 # 순유입은 음수가 있어 signed log1p, 나머지 금액 KPI는 log1p를 쓴다.
@@ -18,6 +18,18 @@ TARGET_COLS: Dict[str, str] = {
     "순유입": "slog1p_순유입",
     "FX총액": "log1p_FX총액",
 }
+
+
+# 학습 대상 변환 열의 접두사(TARGET_COLS 참고)
+TRANSFORM_PREFIXES = ("slog1p_", "log1p_")
+
+
+def strip_transform_prefix(name: str) -> str:
+    """'slog1p_순유입__mom' → '순유입__mom'. 접두사가 없으면 그대로."""
+    for prefix in TRANSFORM_PREFIXES:
+        if name.startswith(prefix):
+            return name[len(prefix):]
+    return name
 
 
 def _col_sum(col: str) -> str:
@@ -58,11 +70,16 @@ def compute_kpis(panel: pd.DataFrame, cfg: RadarConfig) -> pd.DataFrame:
                 df[kpi] = np.sum(vals, axis=0)
 
     # Derived KPIs
+    # 한도소진율 = 대출총잔액(운전+시설) / 여신한도금액 합. 정의 확인 필요: 커밋 패널에서 한도가 있는 행의
+    # 약 80%가 1을 넘어 분자·분모가 같은 여신을 가리키지 않는 것으로 보인다. 확인 전까지 값은 그대로 두고
+    # 화면에는 format_util_rate로 100%를 상한으로 표시한다. 한도가 0이면 0.
     loan_total = df.get("대출총잔액")
     limit_sum = df.get(_col_sum("여신한도금액"))
     if loan_total is not None and limit_sum is not None:
         df["한도소진율"] = np.where(limit_sum > 0, loan_total / limit_sum, 0.0)
 
+    # 디지털비중 = 디지털(인터넷+스마트+폰) / (창구 + ATM + 자동이체 + 디지털)
+    # 자동이체비중 = 자동이체 / (같은 네 채널 합). 채널 거래가 모두 0이면 0.
     digital = df.get("디지털거래금액")
     if digital is not None:
         total_channel = (
@@ -82,6 +99,18 @@ def compute_kpis(panel: pd.DataFrame, cfg: RadarConfig) -> pd.DataFrame:
         df["slog1p_순유입"] = signed_log1p(df["순유입"].astype("float64"))
 
     return df
+
+
+# 한도소진율 정의를 확인하기 전까지 이 지표로 낸 액션 근거에서 값 옆에 붙이는 표기(요약 화면의 80자 자르기에도 남도록)
+UTIL_RATE_CAVEAT = "정의 확인 중"
+
+
+def format_util_rate(value) -> str:
+    """한도소진율 표시용 문자열. 1을 넘으면 '100% 초과', 결측은 '-'."""
+    v = safe_float(value, default=np.nan)
+    if np.isnan(v):
+        return "-"
+    return "100% 초과" if v > 1.0 else f"{v:.0%}"
 
 
 def inverse_target_transform(kpi: str, y: np.ndarray) -> np.ndarray:

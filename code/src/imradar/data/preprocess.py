@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
+from imradar.features.eligibility import observed_flag
 from imradar.utils import parse_bucket_kor_to_number, to_month_start
 
 
@@ -92,6 +93,7 @@ def build_full_panel(segment_month: pd.DataFrame, cfg: RadarConfig) -> PanelBuil
     - Create full month range from global min to max.
     - For each segment, fill missing months with 0 after the segment's first appearance.
     - Months before first appearance are marked 'pre_birth'=1 and kept as NaN for KPI amounts (optional handling).
+    - is_observed=1 only for months with customers (0-filled months and pre-birth months are 0).
     """
     df = segment_month.copy()
     df = add_time_columns(df, month_col=cfg.month_col)
@@ -139,6 +141,9 @@ def build_full_panel(segment_month: pd.DataFrame, cfg: RadarConfig) -> PanelBuil
     for c in numeric_cols:
         if c in panel.columns:
             panel.loc[panel["pre_birth"] == 0, c] = panel.loc[panel["pre_birth"] == 0, c].fillna(0.0)
+
+    # 관측 여부: 0으로 채운 달(고객 0명)과 첫 관측 전은 0. 정의는 features.eligibility
+    panel["is_observed"] = observed_flag(panel)
 
     # Segment age (months since first_month)
     panel["segment_age"] = (panel["month"].dt.to_period("M") - panel["first_month"].dt.to_period("M")).apply(

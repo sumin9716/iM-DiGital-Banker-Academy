@@ -6,6 +6,8 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
+from imradar.features.kpi import UTIL_RATE_CAVEAT, format_util_rate
+from imradar.utils import safe_float
 
 
 @dataclass
@@ -96,14 +98,14 @@ def generate_actions_for_row(
     pct_card = pct_delta("카드총사용")
 
     # Basic derived metrics
-    util = float(row.get("한도소진율", 0.0) or 0.0)
-    util = min(max(util, 0.0), 5.0)
-    net = float(row.get("순유입", 0.0) or 0.0)
-    dig_share = float(row.get("디지털비중", 0.0) or 0.0)
-    auto_share = float(row.get("자동이체비중", 0.0) or 0.0)
+    util = min(max(safe_float(row.get("한도소진율")), 0.0), 5.0)
+    net = safe_float(row.get("순유입"))
+    # 비중 결측은 '낮음'이 아니라 알 수 없음(비교가 거짓이라 비중 규칙이 발동하지 않음)
+    dig_share = safe_float(row.get("디지털비중"), default=np.nan)
+    auto_share = safe_float(row.get("자동이체비중"), default=np.nan)
 
     # 자산 규모 정보
-    cur_dep = float(row.get("예금총잔액", 0) or 0)
+    cur_dep = safe_float(row.get("예금총잔액"))
     tier = "VIP" if cur_dep >= 1e9 else ("우수" if cur_dep >= 1e8 else "일반")
 
     # Thresholds from config
@@ -128,7 +130,7 @@ def generate_actions_for_row(
     if util >= liquidity_threshold and net < 0:
         score = (util - liquidity_threshold) * 10.0 * w + sev_w * 3.0
         net_eok = abs(net) / 1e8
-        rationale = f"한도소진율 {util:.0%} + 순유출 {net_eok:,.1f}억원 → 운영자금 압박 가능 → 긴급 한도 리프레시/자금 지원 검토"
+        rationale = f"한도소진율 {format_util_rate(util)}({UTIL_RATE_CAVEAT}) + 순유출 {net_eok:,.1f}억원 → 운영자금 압박 가능 → 긴급 한도 리프레시/자금 지원 검토"
         cand.append(Action(segment_id, month, "LIQUIDITY_STRESS", "🚨 운영자금/한도 긴급 점검", rationale, score))
 
     if d_loan > 0 and pct_loan > 0.05:
@@ -227,10 +229,10 @@ def generate_fx_actions_for_regime(
     month = row.get("month", pd.Timestamp.now())
 
     # 세그먼트 특성
-    fx_total = float(row.get("FX총액", 0) or 0)
-    digital_share = float(row.get("디지털비중", 0) or 0)
-    util_rate = float(row.get("한도소진율", 0) or 0)
-    net_inflow = float(row.get("순유입", 0) or 0)
+    fx_total = safe_float(row.get("FX총액"))
+    digital_share = safe_float(row.get("디지털비중"), default=np.nan)
+    util_rate = safe_float(row.get("한도소진율"))
+    net_inflow = safe_float(row.get("순유입"))
     grade = row.get("법인_고객등급", "")
     dedicated = row.get("전담고객여부", "")
 
@@ -283,7 +285,7 @@ def generate_fx_actions_for_regime(
             cand.append(FXAction(
                 segment_id, month, "FX_IMPORT_FINANCE",
                 "💰 수입결제 자금 지원 (한도 리프레시/운영자금)",
-                f"원화 약세로 수입 결제 부담 증가 예상 → 운영자금 점검 (한도소진율: {util_rate:.0%})",
+                f"원화 약세로 수입 결제 부담 증가 예상 → 운영자금 점검 (한도소진율: {format_util_rate(util_rate)})",
                 score, fx_regime, fx_volatility, priority
             ))
 

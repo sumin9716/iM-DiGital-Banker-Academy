@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Union
 import pandas as pd
 
 from imradar.config import RadarConfig
+from imradar.features.eligibility import observed_flag
 from imradar.features.kpi import TARGET_COLS
 from imradar.features.version import FEATURE_VERSION, LEGACY_FEATURE_VERSION
 from imradar.utils import library_versions
@@ -31,7 +32,7 @@ DERIVED_COL_PATTERN = re.compile(
 # build_full_panel 출력 중 세그먼트 키, 기준년월, __sum/__mean 집계 열을 뺀 나머지
 PANEL_CORE_COLS = (
     "segment_id", "month", "year", "month_num", "t",
-    "customer_count", "first_month", "pre_birth", "segment_age",
+    "customer_count", "first_month", "pre_birth", "is_observed", "segment_age",
 )
 
 
@@ -104,9 +105,8 @@ def load_base_panel(path: PathLike, cfg: Optional[RadarConfig] = None, legacy_or
     """저장 패널을 읽어 KPI·파생 피처 열을 지운 기초 패널을 돌려준다.
 
     운영 경로의 행 순서는 (segment_id, month) 정렬이다.
-    legacy_order=True는 골든 테스트 전용이다. 원천 경로의 build_full_panel 행 순서(세그먼트를 첫 관측 월,
-    세그먼트 키 순으로 두고 월별로 나열)를 되살린다. 행 순서에 따라 값이 달라지는 v1 rolling 피처를
-    커밋 패널과 똑같이 재현할 때만 쓴다.
+    legacy_order=True는 테스트 전용이다. 원천 경로의 build_full_panel 행 순서(세그먼트를 첫 관측 월,
+    세그먼트 키 순으로 두고 월별로 나열)를 되살려, 피처 계산이 입력 행 순서와 무관한지 확인할 때 쓴다.
     """
     cfg = cfg or RadarConfig()
     path = Path(path)
@@ -142,6 +142,10 @@ def load_base_panel(path: PathLike, cfg: Optional[RadarConfig] = None, legacy_or
         external = base.groupby("month", sort=True)[external_cols].first().reset_index()
 
     panel = base[internal_cols].copy()
+    if "is_observed" not in panel.columns:
+        # v1 패널에는 관측 플래그가 없다. build_full_panel과 같은 정의로 되살린다(pre_birth 다음 위치)
+        pos = panel.columns.get_loc("pre_birth") + 1 if "pre_birth" in panel.columns else len(panel.columns)
+        panel.insert(pos, "is_observed", observed_flag(panel))
     segment_meta = panel[cfg.segment_keys + ["segment_id"]].drop_duplicates().reset_index(drop=True)
     return BasePanel(panel=panel, segment_meta=segment_meta, external=external)
 

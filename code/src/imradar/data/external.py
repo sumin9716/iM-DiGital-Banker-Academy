@@ -1030,16 +1030,21 @@ def merge_external_to_panel(
     panel[month_col] = pd.to_datetime(panel[month_col])
     external[month_col] = pd.to_datetime(external[month_col])
 
-    # 병합
-    result = panel.merge(external, on=month_col, how="left")
-
-    # 외부 데이터가 없는 월에 대해 이전 값으로 채우기 (forward fill)
+    # 패널의 달마다 한 행인 월별 표에서 빈 달을 이전 달 값으로 채운 뒤 병합한다(패널 행 순서와 무관)
     external_cols = [c for c in external.columns if c != month_col]
-    for col in external_cols:
-        if col in result.columns:
-            result[col] = result.groupby("segment_id")[col].ffill()
+    months = pd.DataFrame({month_col: np.sort(panel[month_col].unique())})
+    monthly = months.merge(external, on=month_col, how="left")
+    filled = monthly[external_cols].ffill()
+    n_filled = (monthly[external_cols].isna() & filled.notna()).sum()
+    n_filled = n_filled[n_filled > 0]
+    if len(n_filled):
+        print(
+            f"  [경고] 외부지표 {len(n_filled)}개 열의 빈 달을 이전 달 값으로 채웠습니다"
+            f"(예: {n_filled.index[0]} {int(n_filled.iloc[0])}개월). 외부 데이터가 패널보다 일찍 끝났는지 확인하세요."
+        )
+    monthly[external_cols] = filled
 
-    return result
+    return panel.merge(monthly, on=month_col, how="left")
 
 
 def add_macro_lag_features(

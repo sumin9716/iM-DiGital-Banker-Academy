@@ -23,6 +23,7 @@ import lightgbm as lgb
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.feature_selection import SelectFromModel
 
+from imradar.features.selection import non_feature_cols
 from imradar.features.version import FEATURE_VERSION, LEGACY_FEATURE_VERSION
 
 # xgboost/catboost/optuna는 requirements-optional.txt의 선택 의존성이다.
@@ -333,7 +334,7 @@ def train_ensemble_forecast(
 
     # 피처 선택
     base_drop = {kpi_col, f"target__h{horizon}"}
-    ignore_cols = {time_col, "first_month", group_col}
+    ignore_cols = {time_col, group_col} | non_feature_cols()
     exclude = base_drop | ignore_cols
 
     feature_cols = [c for c in data.columns if c not in exclude]

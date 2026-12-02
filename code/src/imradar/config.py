@@ -109,7 +109,11 @@ class RadarConfig:
     alert_severity_medium: float = 0.20
 
     # Recommendation Thresholds
-    liquidity_stress_util_threshold: float = 0.70
+    # 한도소진율 임계(정의 확인 필요, features/kpi.py 참고)
+    liquidity_stress_util_threshold: float = 0.70  # rules: 이 값 이상 + 순유출
+    enhanced_liquidity_util_threshold: float = 0.60  # enhanced: 이 값 이상이면 발동
+    enhanced_liquidity_util_outflow_threshold: float = 0.40  # enhanced: 순유출이면 이 값 이상에서 발동
+    liquidity_critical_util_threshold: float = 0.80  # enhanced: 긴급도 CRITICAL
     digital_onboard_threshold: float = 0.40
     auto_transfer_threshold: float = 0.15
 
@@ -166,6 +170,19 @@ class RadarConfig:
         "housing_price_idx", "housing_price_mom", "housing_price_yoy",
         "jeonse_price_idx", "jeonse_price_mom", "jeonse_price_yoy",
         "apt_transaction_vol", "apt_vol_mom", "apt_vol_yoy",
+        "jeonse_to_sale_ratio",
+    ])
+
+    # 발표 시차가 있어 그 달 말에 값을 알 수 없는 외부지표. 같은 달 값은 모델 피처에서 빼고
+    # __lag1~3만 쓴다(features.selection). 분류는 공개 일정에 대한 일반 지식에 기반한 추정이다.
+    # 무역(관세청 수출입): 익월 1일·15일 발표. 주택가격·전세·아파트 거래량: 익월 중순 이후 발표.
+    macro_late_cols: List[str] = field(default_factory=lambda: [
+        "export_amt", "import_amt", "trade_balance",
+        "export_mom_pct", "export_yoy_pct", "export_ma3",
+        "import_mom_pct", "import_yoy_pct", "import_ma3",
+        "housing_price_idx", "housing_price_mom", "housing_price_yoy",
+        "jeonse_price_idx", "jeonse_price_mom", "jeonse_price_yoy",
+        "apt_transaction_vol", "apt_vol_mom", "apt_vol_yoy", "apt_vol_ma3",
         "jeonse_to_sale_ratio",
     ])
 
