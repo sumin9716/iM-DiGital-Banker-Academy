@@ -17,7 +17,12 @@ from imradar.config import RadarConfig
 from imradar.data.panel_store import BasePanel, load_base_panel, panel_meta_path, read_panel_meta, save_feature_panel
 from imradar.features.version import model_feature_version
 from imradar.pipelines.actions import enrich_with_similarity, next_month_preds, recommend_enhanced, recommend_rule_actions
-from imradar.pipelines.alerting import build_drivers, build_watchlist_for_month, score_alerts_for_month
+from imradar.pipelines.alerting import (
+    build_drivers,
+    build_watchlist_for_month,
+    registry_forecast_table,
+    score_alerts_for_month,
+)
 from imradar.pipelines.build_panel import (
     FeaturePanel,
     build_base_panel_from_raw,
@@ -216,8 +221,9 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
     if not fc.empty:
         print(f"Saved next forecasts: {manifest.write_csv(fc, os.path.join('forecasts', 'segment_forecasts_next.csv'))}")
 
-    # 마지막 달 경보·워치리스트·설명
-    alerts = score_alerts_for_month(panel_fe, tr.registry, fp.model_targets, last_month)
+    # 마지막 달 경보·워치리스트·설명. 경보 입력은 대상 월 예측 테이블(docs/PIPELINE.md)
+    alert_fc = registry_forecast_table(panel_fe, tr.registry, fp.model_targets, last_month)
+    alerts = score_alerts_for_month(alert_fc, panel_fe, last_month, cfg)
     watchlist = build_watchlist_for_month(alerts, fp.segment_meta, top_n=opts.topn_watchlist)
     if not watchlist.empty:
         print(f"Saved watchlist: {manifest.write_csv(watchlist, 'watchlist_alerts.csv')}")

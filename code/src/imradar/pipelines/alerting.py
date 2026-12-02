@@ -1,7 +1,8 @@
-"""경보 단계: 한 달의 잔차 경보, 워치리스트, 경보 세그먼트의 피처 기여도 설명.
+"""경보 단계: 한 달의 잔차 경보, 워치리스트, 경보 세그먼트의 설명.
 
-score_alerts_for_month는 월 m의 실적을 m-1 행에 1개월 모델을 적용한 예측과 비교한다.
-월별로 따로 부르면 경보 백테스트에도 같은 함수를 쓸 수 있다.
+경보 입력은 대상 월 M의 예측 테이블(residual_alerts.ALERT_INPUT_COLS)이다. 예측을 고르고 만드는 것은
+예측 단계 몫이고, 여기의 registry_forecast_table은 레지스트리 1개월 모델로 그 테이블을 만드는 기본 생산자다.
+백테스트에서는 harness_forecast_table로 롤링 원점 예측 테이블(imradar.eval.backtest)을 같은 형식으로 바꾼다.
 """
 
 from __future__ import annotations
@@ -10,9 +11,11 @@ from typing import Dict, Iterable, List, Optional
 
 import pandas as pd
 
+from imradar.config import RadarConfig
 from imradar.explain.lgbm_contrib import driver_sentence, local_feature_contrib
+from imradar.features.eligibility import activity_frame
 from imradar.features.kpi import inverse_target_transform
-from imradar.models.residual_alerts import build_watchlist, score_residual_alerts
+from imradar.models.residual_alerts import ALERT_INPUT_COLS, COUNT_COLS, build_watchlist, score_alerts
 from imradar.pipelines.forecasting import ModelRegistry, as_lgbm_forecast, predict_model
 from imradar.utils import month_add
 
@@ -44,15 +47,20 @@ def predict_for_month(
     })
 
 
-def score_alerts_for_month(
+def registry_forecast_table(
     panel_fe: pd.DataFrame,
     registry: ModelRegistry,
     model_targets: Dict[str, str],
     month: pd.Timestamp,
     kpis: Iterable[str] = ALERT_KPIS,
 ) -> pd.DataFrame:
-    """KPI별 잔차 경보를 이어 붙인다(score_residual_alerts 출력 열). 경보 대상 KPI가 없으면 빈 표."""
-    cur_rows = panel_fe[panel_fe["month"] == month]
+    """레지스트리의 1개월 모델(month - 1 행에 적용)로 대상 월 예측 테이블(ALERT_INPUT_COLS + model)을 만든다.
+
+    model 열은 레지스트리 항목 종류('lgbm', 'ensemble' 등)다. 모델이 없는 KPI는 빠진다.
+    """
+    month = pd.Timestamp(month)
+    cur = panel_fe[panel_fe["month"] == month]
+    prev = panel_fe[panel_fe["month"] == month_add(month, -1)]
     frames = []
     for kpi in kpis:
         if kpi not in model_targets:
@@ -60,18 +68,58 @@ def score_alerts_for_month(
         pred_df = predict_for_month(panel_fe, registry, kpi, month)
         if pred_df is None:
             continue
-        merged = cur_rows[["segment_id", "month", kpi]].copy().merge(pred_df, on=["segment_id", "month"], how="left")
-        frames.append(score_residual_alerts(
-            merged,
-            kpi=kpi,
-            pred_col=f"pred_{kpi}",
-            actual_col=kpi,
-            month_col="month",
-            segment_col="segment_id",
-        ))
+        t = cur[["segment_id", kpi]].rename(columns={kpi: "y_true"})
+        t = t.merge(prev[["segment_id", kpi]].rename(columns={kpi: "y_prev"}), on="segment_id", how="left")
+        t = t.merge(pred_df.drop(columns="month").rename(columns={f"pred_{kpi}": "y_pred"}), on="segment_id", how="left")
+        t["month"] = month
+        t["kpi"] = kpi
+        t["model"] = registry[(kpi, 1)]["type"]
+        frames.append(t[[*ALERT_INPUT_COLS, "model"]])
     if not frames:
-        return pd.DataFrame()
+        return pd.DataFrame(columns=[*ALERT_INPUT_COLS, "model"])
     return pd.concat(frames, ignore_index=True)
+
+
+def harness_forecast_table(table: pd.DataFrame, month: Optional[pd.Timestamp] = None) -> pd.DataFrame:
+    """롤링 원점 예측 테이블(imradar.eval.backtest.TABLE_COLS)의 h=1 행을 경보 입력 테이블로 바꾼다.
+
+    경보 월 = target_month, 전월 = 원점월. 고객 수(cc_now, cc_true)도 함께 옮기므로 패널 없이 score_alerts에 넣을 수 있다.
+    """
+    t = table[table["horizon"] == 1]
+    if month is not None:
+        t = t[pd.to_datetime(t["target_month"]) == pd.Timestamp(month)]
+    out = pd.DataFrame({
+        "segment_id": t["segment_id"].to_numpy(),
+        "month": pd.to_datetime(t["target_month"]).to_numpy(),
+        "kpi": t["kpi"].to_numpy(),
+        "y_prev": t["y_now"].to_numpy(),
+        "y_true": t["y_true"].to_numpy(),
+        "y_pred": t["y_pred"].to_numpy(),
+        "customer_count": t["cc_true"].to_numpy(),
+        "prev_customer_count": t["cc_now"].to_numpy(),
+        "model": t["model"].to_numpy(),
+    })
+    if "train_end" in t.columns:
+        out["train_end"] = t["train_end"].to_numpy()
+    return out
+
+
+def score_alerts_for_month(
+    forecasts: pd.DataFrame,
+    panel_fe: pd.DataFrame,
+    month: pd.Timestamp,
+    cfg: Optional[RadarConfig] = None,
+) -> pd.DataFrame:
+    """대상 월 예측 테이블 → 경보 표(residual_alerts.ALERT_COLS).
+
+    고객 수 열이 없으면 패널에서 당월·전월 고객 수를 붙인다(features.eligibility.activity_frame).
+    """
+    month = pd.Timestamp(month)
+    t = forecasts[pd.to_datetime(forecasts["month"]) == month]
+    if not set(COUNT_COLS) <= set(t.columns):
+        counts = activity_frame(panel_fe, month)[["segment_id", *COUNT_COLS]]
+        t = t.drop(columns=[c for c in COUNT_COLS if c in t.columns]).merge(counts, on="segment_id", how="left")
+    return score_alerts(t, cfg)
 
 
 def build_watchlist_for_month(alerts: pd.DataFrame, segment_meta: pd.DataFrame, top_n: int = 50) -> pd.DataFrame:

@@ -6,34 +6,42 @@ import pytest
 import imradar.models.forecast_ensemble as forecast_ensemble
 from imradar.explain.lgbm_contrib import generate_narrative_report, generate_segment_explanation
 from imradar.models.forecast_lgbm import ForecastModel
-from imradar.models.residual_alerts import score_residual_alerts
+from imradar.models.residual_alerts import score_alerts
 from imradar.ops.monitoring import summarize_drift
 from imradar.pipelines.dashboard import severity_level
 
 
-def test_score_residual_alerts_uses_kpi_thresholds():
+def test_score_alerts_uses_kpi_thresholds_on_log_ratio():
+    # 예금총잔액 임계: log 비율 log1p(-15%) 이하 DROP, log1p(+30%) 이상 SPIKE, 오프셋 c = 하한 100백만원.
+    # (예전 사양의 예측 100·실적 80은 하한 규모라 log(180/200)로 NORMAL이 되므로 금액을 키웠다)
     month = pd.Timestamp("2024-12-01")
     df = pd.DataFrame({
         "segment_id": ["drop", "spike", "normal"],
         "month": [month] * 3,
-        "예금총잔액": [80.0, 140.0, 105.0],
-        "pred": [100.0, 100.0, 100.0],
+        "kpi": "예금총잔액",
+        "y_prev": [1000.0] * 3,
+        "y_true": [800.0, 1400.0, 1050.0],
+        "y_pred": [1000.0] * 3,
+        "customer_count": 3,
+        "prev_customer_count": 3,
     })
-    out = score_residual_alerts(df, kpi="예금총잔액", pred_col="pred", actual_col="예금총잔액").set_index("segment_id")
-    # 예금총잔액 임계값: -15% 이하 DROP, +30% 이상 SPIKE
+    out = score_alerts(df).set_index("segment_id")
     assert out.loc["drop", "alert_type"] == "DROP"
     assert out.loc["spike", "alert_type"] == "SPIKE"
     assert out.loc["normal", "alert_type"] == "NORMAL"
     assert out.loc["drop", "residual_pct"] == pytest.approx(-0.2)
+    assert out.loc["drop", "log_ratio"] == pytest.approx(np.log(900 / 1100))
     assert out.loc["spike", "severity"] == "LOW"
+    assert out.loc["normal", "severity"] is None
 
 
-def test_score_residual_alerts_has_no_inflection_outputs():
+def test_score_alerts_has_no_inflection_outputs():
     # 변곡 탐지는 삭제했다. 여러 달을 넣어도(백테스트) 방향 전환 행이 INFLECTION이 되지 않는다
     months = pd.date_range("2024-01-01", periods=6, freq="MS")
-    actual = [100.0, 200.0, 100.0, 200.0, 100.0, 200.0]
-    df = pd.DataFrame({"segment_id": "s", "month": months, "예금총잔액": actual, "pred": actual})
-    out = score_residual_alerts(df, kpi="예금총잔액", pred_col="pred", actual_col="예금총잔액")
+    actual = [1000.0, 2000.0, 1000.0, 2000.0, 1000.0, 2000.0]
+    df = pd.DataFrame({"segment_id": "s", "month": months, "kpi": "예금총잔액", "y_prev": actual,
+                       "y_true": actual, "y_pred": actual, "customer_count": 2, "prev_customer_count": 2})
+    out = score_alerts(df)
     assert set(out["alert_type"]) == {"NORMAL"}
     assert not {"trend_change", "alert_group"} & set(out.columns)
 

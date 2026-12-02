@@ -20,7 +20,7 @@
 | 4~5 KPI·피처 | `build_panel.build_feature_panel(base, cfg, source)` | `BasePanel` | `FeaturePanel` |
 | 6 학습·로드 | `forecasting.train_models(panel_fe, model_targets, cfg, save_dir=, load_dir=, skip_train=, ...)` | `panel_fe` | `TrainResult(registry, metrics, ...)` |
 | 7 예측 | `forecasting.predict_next(panel_fe, registry, model_targets, cfg, segment_meta=, ...)` | 패널 마지막 달 행 | `forecasts` |
-| 경보 | `alerting.score_alerts_for_month(panel_fe, registry, model_targets, month)` | 월 m 실적, m-1 행의 1개월 예측 | `alerts` |
+| 경보 | `alerting.registry_forecast_table(...)` → `alerting.score_alerts_for_month(alert_fc, panel_fe, month, cfg)` | 대상 월 예측 테이블(아래 '경보 입력') | `alerts` |
 | 워치리스트 | `alerting.build_watchlist_for_month(alerts, segment_meta, top_n)` | `alerts` | `watchlist` |
 | 설명 | `alerting.build_drivers(alerts, watchlist, panel_fe, registry, model_targets, month)` | m-1 행 | `drivers` |
 | 추천 | `actions.next_month_preds` → `recommend_rule_actions`, `recommend_enhanced`, `enrich_with_similarity` | `forecasts`, `alerts` | `actions` 등 |
@@ -53,9 +53,16 @@
 
 **`forecasts`** (`forecasts/segment_forecasts_next.csv`) — `segment_id`, `pred_month`, KPI 6열(원 단위, 백만원). `pred_month`마다 세그먼트 한 행.
 
-**`alerts`** — `score_residual_alerts` 출력을 KPI별로 이어 붙인 표: `segment_id`, `month`, `actual`, `predicted`, `residual`, `residual_pct`, `severity`, `alert_type`, `kpi`. 대상 KPI는 `alerting.ALERT_KPIS`(예금·대출·카드·디지털).
+**경보 입력(대상 월 예측 테이블)** — `segment_id`, `month`(경보 월 M), `kpi`, `y_prev`(M-1 실적), `y_true`(M 실적), `y_pred`(M-1 시점의 M 예측, 표본 외), 모두 원 척도(백만원). 선택 열: `customer_count`·`prev_customer_count`(없으면 `score_alerts_for_month`가 패널에서 붙임), `model`(그 KPI에 쓴 예측기 이름, 출력에 그대로 남음). `y_pred`는 예측 단계가 KPI별로 고른 예측기(지속성 또는 학습 모델)의 값이어야 하며, 테이블을 만드는 것은 예측 단계 몫입니다. 지금 `run_mvp`는 기본 생산자 `alerting.registry_forecast_table`(레지스트리 1개월 모델을 M-1 행에 적용)을 쓰고, 백테스트는 `alerting.harness_forecast_table`로 `forecast_table`의 h=1 행을 바꿔 씁니다(`target_month`가 M, `y_now`가 `y_prev`, `cc_now`/`cc_true`가 전월/당월 고객 수).
 
-**`watchlist`** (`watchlist_alerts.csv`) — `alerts` 중 선택한 행 + `alert_score` + 세그먼트 키 4열.
+**`alerts`** — `models.residual_alerts.score_alerts` 출력(`ALERT_COLS`), (month, segment_id, kpi) 순. 대상 KPI는 `alerting.ALERT_KPIS`(예금·대출·카드·디지털).
+- 대상: 당월 고객 > 0인 행(KPI마다 한 행). 연속 무거래(전월·당월 고객 0)와 첫 관측 전은 행이 없습니다. 신규 공백(전월 고객 > 0 → 당월 0)은 `alert_type = "EMPTY"`인 세그먼트당 한 행이고(KPI 열은 비고 `empty_kpis`에 하한을 넘은 KPI를 쉼표로), 총 경보 수(`get_alert_summary`의 `total_alerts`)에 넣지 않습니다(`empty_count`). `features.eligibility`의 `either` 기준과 같은 구분입니다.
+- `alert_type`: `DROP`, `SPIKE`, `EMPTY`, `NORMAL`. `material`(bool) = max(예측, 전월, 당월) ≥ KPI 하한(`cfg.alert_min_scale`: 예금·대출·디지털 100, 카드 10백만원). 하한 미만은 `NORMAL`. 고객 수 하한은 없고 `customer_count`·`prev_customer_count`를 냅니다.
+- `log_ratio` = log((실적 + c) / (예측 + c)), c = KPI 하한. `log_ratio ≤ log1p(하락 임계)`면 `DROP`, `≥ log1p(상승 임계)`면 `SPIKE`(`cfg.alert_thresholds`, 예금 −15%/+30%, 대출·디지털 −20%/+40%, 카드 −25%/+50%).
+- `severity`(DROP·SPIKE만, 그 밖은 비어 있음): |log_ratio| ≥ log 3 `CRITICAL`, ≥ log 2 `HIGH`, ≥ log 1.5 `MEDIUM`, 탐지 임계 이상 `LOW`(`cfg.alert_severity_ratios`). 하락도 같은 배율(1/3, 1/2, 1/1.5)에서 같은 등급입니다.
+- `actual`(= `y_true`), `predicted`(= `y_pred`), `prev_actual`(= `y_prev`), `residual` = 실적 − 예측, `residual_pct` = 잔차 / max(예측, c)(표시용, 예측 0에서도 유한), `impact` = |잔차|(백만원).
+
+**`watchlist`** (`watchlist_alerts.csv`) — `alerts`의 DROP·SPIKE 행을 심각도 → `impact` → `segment_id` → `kpi` 순으로 정렬한 상위 `top_n`건(쿼터 없음, 입력 행 순서와 무관) + `alert_score`(= |log_ratio|, 표시용) + 세그먼트 키 4열.
 
 **`drivers`** (`watchlist_drivers.csv`) — `month`, `segment_id`, `kpi`, `alert_type`, `residual_pct`, `driver`.
 
