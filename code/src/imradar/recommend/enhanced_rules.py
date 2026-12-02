@@ -33,37 +33,6 @@ class EnhancedAction:
     category: str  # RETENTION, GROWTH, RISK_MGMT, CROSS_SELL, DIGITAL
 
 
-# 액션 타입별 메타데이터
-ACTION_METADATA = {
-    # 성장 기회
-    "GROWTH_OPPORTUNITY": {"title": "📈 성장 기회 포착", "category": "GROWTH", "urgency": "HIGH"},
-    "DEPOSIT_GROWTH": {"title": "💰 예금 유치 강화", "category": "GROWTH", "urgency": "MEDIUM"},
-    "LOAN_EXPANSION": {"title": "💳 여신 확대 기회", "category": "GROWTH", "urgency": "MEDIUM"},
-    "FX_EXPANSION": {"title": "💱 FX 거래 확대", "category": "GROWTH", "urgency": "MEDIUM"},
-    "CARD_UPSELL": {"title": "💳 카드 이용 확대", "category": "GROWTH", "urgency": "LOW"},
-
-    # 리텐션/이탈 방지
-    "CHURN_PREVENTION": {"title": "⚠️ 이탈 방지 필요", "category": "RETENTION", "urgency": "CRITICAL"},
-    "DEPOSIT_DEFENSE": {"title": "🛡️ 예금 유출 방어", "category": "RETENTION", "urgency": "HIGH"},
-    "ENGAGEMENT_DROP": {"title": "📉 거래 활성화 필요", "category": "RETENTION", "urgency": "MEDIUM"},
-
-    # 리스크 관리
-    "LIQUIDITY_STRESS": {"title": "🚨 유동성 점검 필요", "category": "RISK_MGMT", "urgency": "CRITICAL"},
-    "FX_RISK": {"title": "⚡ 환리스크 관리", "category": "RISK_MGMT", "urgency": "HIGH"},
-    "CREDIT_RISK": {"title": "⚠️ 신용 리스크 점검", "category": "RISK_MGMT", "urgency": "HIGH"},
-
-    # 교차판매
-    "CROSS_SELL_LOAN": {"title": "🔗 대출 교차판매", "category": "CROSS_SELL", "urgency": "LOW"},
-    "CROSS_SELL_CARD": {"title": "🔗 카드 교차판매", "category": "CROSS_SELL", "urgency": "LOW"},
-    "CROSS_SELL_FX": {"title": "🔗 FX 서비스 제안", "category": "CROSS_SELL", "urgency": "LOW"},
-    "CROSS_SELL_INVEST": {"title": "🔗 투자상품 제안", "category": "CROSS_SELL", "urgency": "LOW"},
-
-    # 디지털 전환
-    "DIGITAL_ONBOARD": {"title": "📱 디지털 전환 유도", "category": "DIGITAL", "urgency": "LOW"},
-    "DIGITAL_PREMIUM": {"title": "🌟 디지털 VIP 혜택", "category": "DIGITAL", "urgency": "LOW"},
-}
-
-
 _safe_float = safe_float
 
 

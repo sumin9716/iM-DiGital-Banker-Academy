@@ -23,7 +23,7 @@
 | 경보 | `alerting.score_alerts_for_month(panel_fe, registry, model_targets, month)` | 월 m 실적, m-1 행의 1개월 예측 | `alerts` |
 | 워치리스트 | `alerting.build_watchlist_for_month(alerts, segment_meta, top_n)` | `alerts` | `watchlist` |
 | 설명 | `alerting.build_drivers(alerts, watchlist, panel_fe, registry, model_targets, month)` | m-1 행 | `drivers` |
-| 추천 | `actions.next_month_preds` → `recommend_rule_actions`, `recommend_enhanced`, `enrich_with_similarity` | `forecasts`, `alerts` | `actions` 등 |
+| 추천 | `actions.next_month_preds` → `recommend_rule_actions`, `recommend_enhanced` | `forecasts`, `alerts` | `actions` 등 |
 | FX | `fx.build_fx(panel_fe, external_dir)` | 일별 환율 파일, 없으면 패널 `usd_krw_*` | `FxResult(regime, scores, summary)` |
 | 8 출력 | `render.render_outputs(RenderInputs, out_dir, manifest)` | 위 결과(메모리) | 대시보드 00~03·05, PDF |
 

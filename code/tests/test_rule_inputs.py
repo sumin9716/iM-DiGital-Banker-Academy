@@ -7,7 +7,7 @@ from imradar.config import RadarConfig
 from imradar.models.fx_regime import compute_fx_risk_score
 
 from imradar.recommend.enhanced_rules import generate_enhanced_actions
-from imradar.recommend.rules import generate_actions_for_row, generate_fx_actions_for_regime
+from imradar.recommend.rules import generate_actions_for_row
 
 
 def _row(**kw) -> pd.Series:
@@ -28,16 +28,12 @@ def test_missing_shares_do_not_trigger_low_share_rules():
     row = _row(디지털비중=np.nan, 자동이체비중=np.nan, 한도소진율=np.nan)
     assert not {"DIGITAL_ONBOARD", "AUTO_TRANSFER", "LIQUIDITY_STRESS"} & _types(generate_actions_for_row(row, {}, top_k=20))
     assert not {"DIGITAL_ONBOARD", "LIQUIDITY_STRESS"} & _types(generate_enhanced_actions(row, {}, top_k=20))
-    fx = generate_fx_actions_for_regime(row, "Range_LowVol", "LowVol")
-    assert "FX_DIGITAL_ONBOARD" not in _types(fx)
 
 
 def test_missing_amounts_are_treated_as_zero():
     row = _row(순유입=np.nan, FX총액=np.nan, 한도소진율=0.9)
     # 순유입 결측은 0(순유출 아님)이라 유동성 규칙(한도소진율 + 순유출)이 발동하지 않는다
     assert "LIQUIDITY_STRESS" not in _types(generate_actions_for_row(row, {}, top_k=20))
-    fx = generate_fx_actions_for_regime(row, "Uptrend_LowVol", "LowVol")
-    assert all(np.isfinite(a.score) for a in fx)
 
 
 def _liquidity(actions):

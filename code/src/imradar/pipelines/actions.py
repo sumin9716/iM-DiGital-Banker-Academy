@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 import pandas as pd
 
@@ -75,17 +75,3 @@ def recommend_enhanced(
         print(f"     Total Enhanced Actions: {len(enhanced)}")
         print(f"     Unique Segments: {enhanced['segment_id'].nunique()}")
     return enhanced
-
-
-def enrich_with_similarity(actions: pd.DataFrame, panel_fe: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """액션에 유사 세그먼트 정보를 붙이고, 액션 상위 100개 세그먼트의 유사도 리포트를 만든다."""
-    from imradar.recommend.embedding_recommender import (
-        compute_segment_similarity_report,
-        enrich_actions_with_collaborative,
-    )
-
-    kpi_cols = action_kpi_cols(panel_fe)
-    enriched = enrich_actions_with_collaborative(actions, panel_fe, kpi_cols)
-    target_segments = actions["segment_id"].unique()[:100].tolist()
-    report = compute_segment_similarity_report(panel_fe, kpi_cols, target_segments, top_k=3)
-    return enriched, report

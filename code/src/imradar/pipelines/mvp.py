@@ -16,7 +16,7 @@ import pandas as pd
 from imradar.config import RadarConfig
 from imradar.data.panel_store import BasePanel, load_base_panel, panel_meta_path, read_panel_meta, save_feature_panel
 from imradar.features.version import model_feature_version
-from imradar.pipelines.actions import enrich_with_similarity, next_month_preds, recommend_enhanced, recommend_rule_actions
+from imradar.pipelines.actions import next_month_preds, recommend_enhanced, recommend_rule_actions
 from imradar.pipelines.alerting import build_drivers, build_watchlist_for_month, score_alerts_for_month
 from imradar.pipelines.build_panel import (
     FeaturePanel,
@@ -236,10 +236,6 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
         with manifest.soft("actions.enhanced"):
             enhanced = recommend_enhanced(panel_fe, preds, alerts, last_month, cfg)
             print(f"     Saved enhanced actions: {manifest.write_csv(enhanced, 'actions_enhanced.csv')}")
-        with manifest.soft("actions.similarity"):
-            enriched, similarity = enrich_with_similarity(actions, panel_fe)
-            print(f"Saved enriched actions: {manifest.write_csv(enriched, 'actions_with_similarity.csv')}")
-            print(f"Saved similarity report: {manifest.write_csv(similarity, 'segment_similarity_report.csv')}")
 
     # FX 레짐(외부 일별 환율 파일, 없으면 패널 월별 환율)과 FX 세그먼트 점수
     fx = None
