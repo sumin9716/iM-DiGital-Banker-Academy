@@ -30,23 +30,23 @@ def raw_feature_panel(make_synth_raw, synth_external, cfg):
     return base, build_feature_panel(base, cfg, source="raw")
 
 
-def test_feature_panel_round_trip_with_legacy_order_matches_raw_path(tmp_path, raw_feature_panel, cfg):
+def test_feature_panel_round_trip_matches_raw_path(tmp_path, raw_feature_panel, cfg):
     _, fp = raw_feature_panel
     path = save_feature_panel(fp.panel_fe, tmp_path / "segment_panel.parquet", meta={})
-    loaded = load_base_panel(path, cfg, legacy_order=True)
-    fp2 = build_feature_panel(loaded, cfg, source="panel")
+    fp2 = build_feature_panel(load_base_panel(path, cfg), cfg, source="panel")
     pd.testing.assert_frame_equal(fp2.panel_fe, fp.panel_fe, check_exact=True)
     assert fp2.model_targets == fp.model_targets
     assert fp2.has_macro and fp.has_macro
 
 
-def test_operational_order_differs_only_in_rolling_columns(tmp_path, raw_feature_panel, cfg):
-    _, fp = raw_feature_panel
+def test_feature_panel_does_not_depend_on_input_row_order(tmp_path, raw_feature_panel, cfg):
+    # 원천 경로 순서(legacy_order)와 운영 순서, 무작위 순서가 모두 같은 피처를 만든다
+    base, fp = raw_feature_panel
     path = save_feature_panel(fp.panel_fe, tmp_path / "segment_panel.parquet", meta={})
-    fp2 = build_feature_panel(load_base_panel(path, cfg), cfg, source="panel")
-    assert list(fp2.panel_fe.columns) == list(fp.panel_fe.columns)
-    non_roll = [c for c in fp.panel_fe.columns if "__roll" not in c]
-    pd.testing.assert_frame_equal(fp2.panel_fe[non_roll], fp.panel_fe[non_roll], check_exact=True)
+    legacy = build_feature_panel(load_base_panel(path, cfg, legacy_order=True), cfg, source="panel")
+    shuffled = BasePanel(base.panel.sample(frac=1.0, random_state=7), base.segment_meta, base.external)
+    for other in (legacy, build_feature_panel(shuffled, cfg, source="raw")):
+        pd.testing.assert_frame_equal(other.panel_fe, fp.panel_fe, check_exact=True)
 
 
 def test_load_base_panel_splits_internal_and_external_columns(tmp_path, raw_feature_panel, synth_external, cfg):

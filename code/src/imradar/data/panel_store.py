@@ -104,9 +104,8 @@ def load_base_panel(path: PathLike, cfg: Optional[RadarConfig] = None, legacy_or
     """저장 패널을 읽어 KPI·파생 피처 열을 지운 기초 패널을 돌려준다.
 
     운영 경로의 행 순서는 (segment_id, month) 정렬이다.
-    legacy_order=True는 골든 테스트 전용이다. 원천 경로의 build_full_panel 행 순서(세그먼트를 첫 관측 월,
-    세그먼트 키 순으로 두고 월별로 나열)를 되살린다. 행 순서에 따라 값이 달라지는 v1 rolling 피처를
-    커밋 패널과 똑같이 재현할 때만 쓴다.
+    legacy_order=True는 테스트 전용이다. 원천 경로의 build_full_panel 행 순서(세그먼트를 첫 관측 월,
+    세그먼트 키 순으로 두고 월별로 나열)를 되살려, 피처 계산이 입력 행 순서와 무관한지 확인할 때 쓴다.
     """
     cfg = cfg or RadarConfig()
     path = Path(path)

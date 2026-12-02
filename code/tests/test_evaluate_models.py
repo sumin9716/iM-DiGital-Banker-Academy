@@ -10,6 +10,7 @@ import pytest
 
 from imradar.data.panel_store import BasePanel, panel_meta_path, save_feature_panel
 from imradar.data.preprocess import aggregate_to_segment_month, build_full_panel
+from imradar.features.version import FEATURE_VERSION, LEGACY_FEATURE_VERSION
 from imradar.models.forecast_lgbm import train_lgbm_forecast
 from imradar.pipelines.build_panel import build_feature_panel
 
@@ -45,20 +46,17 @@ def test_evaluate_models_runs_when_versions_match(panel_and_model, tmp_path):
     _load_script().main(_argv(panel_path, model_dir, out_csv))
     df = pd.read_csv(out_csv)
     assert df["kpi"].tolist() == ["예금총잔액"]
-    assert df["feature_version"].tolist() == ["v1"]
+    assert df["feature_version"].tolist() == [FEATURE_VERSION]
 
 
-@pytest.mark.parametrize("panel_version", ["v2", None])
+@pytest.mark.parametrize("panel_version", ["v0-test", None])
 def test_evaluate_models_stops_on_feature_version_mismatch(panel_and_model, tmp_path, panel_version):
     panel_path, model_dir = panel_and_model
     meta_path = panel_meta_path(panel_path)
     if panel_version is None:
-        # 메타가 없는 패널은 v1로 보므로 v2 모델과 맞지 않는다
+        # 메타가 없는 패널은 v1로 보므로 현재 버전으로 학습한 모델과 맞지 않는다
+        assert FEATURE_VERSION != LEGACY_FEATURE_VERSION
         meta_path.unlink()
-        path = model_dir / "lgbm_예금총잔액_h1.pkl"
-        fm = pickle.loads(path.read_bytes())
-        fm.feature_version = "v2"
-        path.write_bytes(pickle.dumps(fm))
     else:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         meta["feature_version"] = panel_version

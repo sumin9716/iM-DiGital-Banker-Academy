@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from imradar.features.kpi import TARGET_COLS, compute_kpis, inverse_target_transform
-from imradar.features.lags import add_lag_features
+from imradar.features.lags import add_lag_features, add_rolling_features
 
 
 def test_compute_kpis_builds_totals_and_signed_net_flow(kpi_panel, cfg):
@@ -41,3 +41,66 @@ def test_add_lag_features_does_not_cross_segments():
     assert np.isnan(lag[("b", pd.Timestamp("2024-01-01"))])
     assert lag[("b", pd.Timestamp("2024-02-01"))] == 10.0
     assert lag[("a", pd.Timestamp("2024-02-01"))] == 1.0
+
+
+def _messy_panel(index_kind: str) -> pd.DataFrame:
+    """세그먼트 3개 × 8개월, 결측 포함. 행을 섞고 인덱스를 섞거나 중복시킨다."""
+    rng = np.random.default_rng(0)
+    months = pd.date_range("2023-01-01", periods=8, freq="MS")
+    df = pd.DataFrame(
+        [{"segment_id": s, "month": m, "v": float(rng.normal(10, 3))} for s in ("b", "a", "c") for m in months]
+    )
+    df.loc[[3, 10, 11, 17], "v"] = np.nan
+    df = df.sample(frac=1.0, random_state=1)
+    if index_kind == "range":
+        df = df.reset_index(drop=True)
+    elif index_kind == "duplicate":
+        df.index = [i % 5 for i in range(len(df))]
+    return df
+
+
+def _expected_rolling(df: pd.DataFrame, window: int, stat: str) -> dict:
+    """세그먼트마다 따로 정렬해 계산한 정답: 직전 window개월(lag1..lagW) 값의 통계."""
+    out = {}
+    for seg, g in df.groupby("segment_id"):
+        g = g.sort_values("month")
+        r = getattr(g["v"].shift(1).rolling(window, min_periods=1), stat)()
+        out.update({(seg, m): val for m, val in zip(g["month"], r)})
+    return out
+
+
+@pytest.mark.parametrize("index_kind", ["range", "shuffled", "duplicate"])
+@pytest.mark.parametrize("window", [3, 6])
+def test_add_rolling_features_stays_within_segment_for_any_row_order(index_kind, window):
+    df = _messy_panel(index_kind)
+    out = add_rolling_features(df, "segment_id", "month", ["v"], windows=(window,))
+    assert len(out) == len(df)
+    for stat in ("mean", "std"):
+        expected = _expected_rolling(df, window, stat)
+        got = dict(zip(zip(out["segment_id"], out["month"]), out[f"v__roll{window}_{stat}"]))
+        assert got.keys() == expected.keys()
+        for key, val in expected.items():
+            assert (np.isnan(val) and np.isnan(got[key])) or got[key] == pytest.approx(val), (stat, key)
+
+
+def test_add_rolling_features_first_month_of_segment_is_nan():
+    out = add_rolling_features(_messy_panel("range"), "segment_id", "month", ["v"], windows=(3,))
+    first = out.groupby("segment_id")["month"].transform("min") == out["month"]
+    assert out.loc[first, "v__roll3_mean"].isna().all()
+    assert out.loc[first, "v__roll3_std"].isna().all()
+
+
+def test_rolling_mean_equals_nanmean_of_lags_on_panel(make_synth_raw, cfg):
+    from imradar.data.panel_store import BasePanel
+    from imradar.data.preprocess import aggregate_to_segment_month, build_full_panel
+    from imradar.pipelines.build_panel import build_feature_panel
+
+    res = build_full_panel(aggregate_to_segment_month(make_synth_raw(), cfg), cfg)
+    # 행 순서를 섞어도 결과는 같아야 한다
+    shuffled = res.panel.sample(frac=1.0, random_state=3)
+    fe = build_feature_panel(BasePanel(shuffled, res.segment_meta, None), cfg, source="raw").panel_fe
+    for col in ("log1p_예금총잔액", "slog1p_순유입", "customer_count"):
+        lags = fe[[f"{col}__lag{k}" for k in (1, 2, 3)]].to_numpy(float)
+        n = (~np.isnan(lags)).sum(axis=1)
+        expected = np.where(n > 0, np.nansum(lags, axis=1) / np.maximum(n, 1), np.nan)
+        np.testing.assert_allclose(fe[f"{col}__roll3_mean"].to_numpy(float), expected, rtol=1e-12, atol=1e-12)

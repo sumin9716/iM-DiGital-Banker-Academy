@@ -1,10 +1,14 @@
-"""피처 정의 버전. 같은 열 이름으로 값이 바뀌는 피처 수정을 하면 FEATURE_VERSION을 올린다."""
+"""피처 정의 버전. 같은 열 이름으로 값이 바뀌는 피처 수정을 하면 FEATURE_VERSION을 올린다.
+
+v1: 발표 당시 커밋 패널·모델. rolling 피처가 세그먼트 경계를 넘고 입력 행 순서에 따라 값이 달라진다.
+v2: rolling 피처를 세그먼트 안에서 계산한다(입력 행 순서와 무관).
+"""
 
 from __future__ import annotations
 
 from typing import Iterable
 
-FEATURE_VERSION = "v1"
+FEATURE_VERSION = "v2"
 
 # 메타 파일이 없는 패널, feature_version 필드가 없는 옛 모델은 v1로 본다.
 LEGACY_FEATURE_VERSION = "v1"
