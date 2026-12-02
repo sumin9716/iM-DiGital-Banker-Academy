@@ -4,6 +4,7 @@ from typing import List, Tuple, Optional, Dict
 import numpy as np
 import pandas as pd
 
+from imradar.features.kpi import TRANSFORM_PREFIXES, strip_transform_prefix
 from imradar.models.forecast_lgbm import ForecastModel, predict_with_model
 
 
@@ -272,41 +273,39 @@ def driver_sentence(contrib_df: pd.DataFrame, max_terms: int = 3) -> str:
 def _format_feature_name(feature: str) -> str:
     """
     피처명을 읽기 쉬운 형태로 변환
-    
+
+    변화 피처(__mom·__yoy·__3m_change)는 차분이다. 로그 변환 KPI에서 나온 것은 '로그 증감'으로 표시한다.
+
     Args:
         feature: 원본 피처명
-    
+
     Returns:
         포맷된 피처명
     """
-    # 접두사 제거
-    name = feature.replace("log1p_", "").replace("__", ":")
+    is_log = feature.startswith(TRANSFORM_PREFIXES)
+    name = strip_transform_prefix(feature).replace("__", ":")
+    change = "로그 증감" if is_log else "증감"
 
     # 특수 변환
     replacements = {
+        ":lag12": "(12개월전)",
         ":lag1": "(1개월전)",
         ":lag2": "(2개월전)",
         ":lag3": "(3개월전)",
         ":lag6": "(6개월전)",
-        ":lag12": "(12개월전)",
         ":roll3_mean": "(3개월평균)",
         ":roll6_mean": "(6개월평균)",
         ":roll3_std": "(3개월변동)",
         ":roll6_std": "(6개월변동)",
-        ":ewm3": "(단기추세)",
-        ":ewm6": "(중기추세)",
-        ":ewm12": "(장기추세)",
-        ":mom": "(MoM)",
-        ":yoy": "(YoY)",
-        ":3m_change": "(3개월변화)",
+        ":mom": f"(전월 대비 {change})",
+        ":yoy": f"(전년 동월 대비 {change})",
+        ":3m_change": f"(3개월 전 대비 {change})",
         ":accel": "(가속도)",
-        ":zscore12": "(이상도)",
-        ":momentum_3_12": "(모멘텀)",
     }
 
     for old, new in replacements.items():
-        name = name.replace(old, new)
-
+        if name.endswith(old):
+            return name[: -len(old)] + new
     return name
 
 
@@ -809,9 +808,9 @@ def get_readable_feature_name(feature: str) -> str:
     if change_type == "lag" and period:
         return f"{readable_base} ({period}개월 전)"
     elif change_type == "mom":
-        return f"{readable_base} (전월비)"
+        return f"{readable_base} (전월 대비 증감)"
     elif change_type == "yoy":
-        return f"{readable_base} (전년비)"
+        return f"{readable_base} (전년 동월 대비 증감)"
     elif change_type == "roll_mean" and period:
         return f"{readable_base} ({period}개월 평균)"
     elif change_type == "roll_std" and period:

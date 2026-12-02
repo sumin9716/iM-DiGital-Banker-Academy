@@ -1,7 +1,7 @@
 """골든 테스트: 커밋 패널(v1)의 기초 열만으로 현재 코드가 패널을 다시 만드는지 확인한다.
 
 원천 CSV 없이 '패널 경로 = 원천 경로'를 보이는 근거다. 커밋 패널은 v1 피처로 만들었으므로
-v2에서 정의가 바뀐 열은 새 정의를 따르는지 기초 열에서 직접 계산해 확인하고, 나머지 열은
+v2에서 정의가 바뀐 열(rolling, 변화 피처)은 새 정의를 따르는지 기초 열에서 직접 계산해 확인하고, 나머지 열은
 커밋 패널과 값이 같아야 한다. 결과는 입력 행 순서(원천 경로 순서, 운영 순서)와 무관해야 한다.
 """
 
@@ -21,6 +21,8 @@ PANEL_PATH = Path(__file__).resolve().parents[1] / "outputs" / "segment_panel.pa
 
 # v1 → v2에서 값 정의가 바뀐 열과 새로 생긴 열
 ROLLING = re.compile(r"^(?P<base>.+)__roll(?P<w>\d+)_(?P<stat>mean|std)$")
+CHANGE = re.compile(r"^(?P<base>.+)__(?P<kind>mom|yoy|3m_change)$")
+CHANGE_LAG = {"mom": 1, "yoy": 12, "3m_change": 3}
 V2_NEW_COLS: set = set()
 
 
@@ -59,7 +61,13 @@ def test_committed_panel_is_reproduced_from_base_columns():
     for c in committed.columns:
         a = regen[c]
         m = ROLLING.match(c)
-        if m:
+        ch = CHANGE.match(c)
+        if ch:
+            # v2 변화 피처: 세그먼트 안 k개월 전 값과의 차분
+            prev = regen.groupby("segment_id", sort=False)[ch["base"]].shift(CHANGE_LAG[ch["kind"]])
+            b = (regen[ch["base"]] - prev).to_numpy(float)
+            ok = np.isclose(a.to_numpy(float), b, rtol=1e-12, atol=1e-12, equal_nan=True)
+        elif m:
             mean, std = _expected_rolling(regen, m["base"], int(m["w"]))
             b = mean if m["stat"] == "mean" else std
             # pandas rolling 분산은 온라인 알고리즘이라 같은 값이 이어질 때 0 대신 열 척도 1e-9 수준 잔차가 남는다

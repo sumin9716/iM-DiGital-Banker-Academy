@@ -2,6 +2,7 @@
 
 v1: 발표 당시 커밋 패널·모델. rolling 피처가 세그먼트 경계를 넘고 입력 행 순서에 따라 값이 달라진다.
 v2: rolling 피처를 세그먼트 안에서 계산한다(입력 행 순서와 무관).
+    변화 피처(__mom·__yoy·__3m_change)는 비율(pct_change) 대신 차분이다(로그 KPI는 로그 차분).
 """
 
 from __future__ import annotations

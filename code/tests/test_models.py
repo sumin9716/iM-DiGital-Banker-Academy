@@ -79,3 +79,21 @@ def test_generate_segment_explanation_returns_sentence(tiny_model):
 )
 def test_watchlist_severity_level_maps_alert_grades(raw, expected):
     assert severity_level(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("feature", "expected"),
+    [
+        ("slog1p_순유입__mom", "순유입(전월 대비 로그 증감)"),
+        ("log1p_예금총잔액__yoy", "예금총잔액(전년 동월 대비 로그 증감)"),
+        ("log1p_FX총액__3m_change", "FX총액(3개월 전 대비 로그 증감)"),
+        ("디지털비중__mom", "디지털비중(전월 대비 증감)"),
+        ("log1p_예금총잔액__lag1", "예금총잔액(1개월전)"),
+        ("slog1p_순유입__roll3_mean", "순유입(3개월평균)"),
+    ],
+)
+def test_format_feature_name_strips_transform_prefix_and_labels_changes(feature, expected):
+    from imradar.explain.lgbm_contrib import _format_feature_name
+
+    assert _format_feature_name(feature) == expected
+

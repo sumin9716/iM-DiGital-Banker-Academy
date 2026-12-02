@@ -40,3 +40,34 @@ def test_risk_score_with_all_inputs_missing():
     assert comps["fx_decline"] == 0 and comps["stress_signal"] == 0
     assert factors == []
     assert np.isfinite(score)
+
+
+def test_log_change_features_are_read_as_real_percent():
+    # 로그 차분 -0.21은 실제 -18.9%: 감소(-10% 이하)이지 급감(-20% 이하)이 아니다
+    _, comps, factors = compute_fx_risk_score(_row(**{"log1p_FX총액__mom": -0.21}), REGIME, VOL)
+    assert comps["fx_decline"] == 30
+    assert "FX 월간 감소 (-18.9%)" in factors
+    # 실제 -50%(로그 차분 log 0.5)는 급감으로, 표시도 -50%다
+    _, comps, factors = compute_fx_risk_score(_row(**{"log1p_FX총액__mom": np.log(0.5)}), REGIME, VOL)
+    assert comps["fx_decline"] == 50
+    assert "FX 월간 급감 (-50.0%)" in factors
+    _, opp = compute_fx_opportunity_score(_row(**{"log1p_FX총액__mom": np.log(1.2), "log1p_FX총액__yoy": 0.0}), REGIME, VOL)
+    assert opp["momentum"] == pytest.approx((20.0 + 50) * 0.6 + 100 * 0.5 * 0.4)
+
+
+def test_deposit_decline_threshold_uses_real_percent():
+    # 로그 차분 -0.105는 실제 -9.97%라 -10% 임계에 걸리지 않는다(×100 근사로는 -10.5%)
+    _, comps, _ = compute_fx_risk_score(_row(**{"log1p_예금총잔액__mom": -0.105}), REGIME, VOL)
+    assert comps["stress_signal"] == 0
+    _, comps, factors = compute_fx_risk_score(_row(**{"log1p_예금총잔액__mom": -0.12}), REGIME, VOL)
+    assert comps["stress_signal"] == 20
+    assert "예금 감소 (-11.3%)" in factors
+
+
+def test_net_flow_change_uses_sign_and_size_without_percent():
+    # slog1p 순유입 차분은 % 해석을 하지 않는다: 순유출 중 차분 -0.2 이하면 급락
+    _, comps, factors = compute_fx_risk_score(_row(순유입=-50.0, **{"slog1p_순유입__mom": -0.25}), REGIME, VOL)
+    assert comps["stress_signal"] >= 40
+    assert "순유입 급락" in factors and not any("%" in f for f in factors if "순유입" in f)
+    _, comps, factors = compute_fx_risk_score(_row(순유입=-50.0, **{"slog1p_순유입__mom": -0.1}), REGIME, VOL)
+    assert comps["stress_signal"] == 25 and "순유입 급락" not in factors

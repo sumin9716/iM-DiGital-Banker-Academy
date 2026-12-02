@@ -100,35 +100,33 @@ def add_change_features(
     include_acceleration: bool = False,
 ) -> pd.DataFrame:
     """
-    변화율 피처 생성 (MoM, YoY, 선택적으로 가속도)
-    
+    변화 피처 생성: 세그먼트 안에서 1개월(__mom), 12개월(__yoy), 3개월(__3m_change) 전 값과의 차분.
+
+    - 로그 변환 KPI(log1p_*): 로그 차분. 실제 증감률(%) = expm1(값) × 100.
+    - slog1p_순유입: 부호 있는 로그 차분(% 해석 불가, 부호·크기만 의미).
+    - 비율 열(한도소진율·디지털비중·자동이체비중): %p 변화. customer_count: 고객 수 증감.
+    0이 섞여도 inf가 생기지 않고, 비교할 이전 값이 없을 때만 NaN이다.
+
     Args:
         df: Input DataFrame
         group_col: 그룹 컬럼
         time_col: 시간 컬럼
         value_cols: 피처 생성할 값 컬럼들
-        include_acceleration: 가속도(2차 차분) 포함 여부
-    
+        include_acceleration: 가속도(전월 차분의 차분) 포함 여부
+
     Returns:
-        변화율 피처가 추가된 DataFrame
+        변화 피처가 추가된 DataFrame
     """
     out = df.sort_values([group_col, time_col]).copy()
     for c in value_cols:
         if c not in out.columns:
             continue
         g = out.groupby(group_col)[c]
-
-        # Month-over-Month 변화율
-        out[f"{c}__mom"] = g.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
-
-        # Year-over-Year 변화율
-        out[f"{c}__yoy"] = g.pct_change(12, fill_method=None).replace([np.inf, -np.inf], np.nan)
-
-        # 3개월 변화율
-        out[f"{c}__3m_change"] = g.pct_change(3, fill_method=None).replace([np.inf, -np.inf], np.nan)
+        out[f"{c}__mom"] = g.diff(1)
+        out[f"{c}__yoy"] = g.diff(12)
+        out[f"{c}__3m_change"] = g.diff(3)
 
         if include_acceleration:
-            # 가속도 (2차 차분): 변화율의 변화
             out[f"{c}__accel"] = out.groupby(group_col)[f"{c}__mom"].diff()
 
     return out

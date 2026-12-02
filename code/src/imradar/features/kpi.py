@@ -20,6 +20,18 @@ TARGET_COLS: Dict[str, str] = {
 }
 
 
+# 학습 대상 변환 열의 접두사(TARGET_COLS 참고)
+TRANSFORM_PREFIXES = ("slog1p_", "log1p_")
+
+
+def strip_transform_prefix(name: str) -> str:
+    """'slog1p_순유입__mom' → '순유입__mom'. 접두사가 없으면 그대로."""
+    for prefix in TRANSFORM_PREFIXES:
+        if name.startswith(prefix):
+            return name[len(prefix):]
+    return name
+
+
 def _col_sum(col: str) -> str:
     """Return the aggregated sum column name."""
     return f"{col}__sum"
