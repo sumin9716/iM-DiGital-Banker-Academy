@@ -78,7 +78,7 @@ iM뱅크 디지털 뱅커 아카데미 6기(데이터분석 전문가 양성과�
 
 ## 실행 방법
 
-은행 원본 데이터와 외부 거시 지표 CSV는 저장소에 없습니다. 원본 없이 실행할 수 있는 것은 테스트, 저장된 모델 평가, 드리프트 점검입니다.
+은행 원본 데이터와 외부 거시 지표 CSV는 저장소에 없습니다. 원본 없이도 테스트, 저장된 모델 평가, 드리프트 점검, 그리고 커밋된 패널에서 시작하는 전체 파이프라인(`--panel_path`)을 실행할 수 있습니다.
 
 ```bash
 cd code
@@ -91,10 +91,11 @@ python scripts/evaluate_models.py        # 저장된 모델 재평가 → output
 python scripts/monitoring_report.py      # 최근 6개월 대비 PSI 점검 → outputs/monitoring/
 ```
 
-원본 CSV가 있으면 전체 파이프라인을 실행할 수 있습니다. 자세한 옵션과 산출물은 [code/README.md](code/README.md)에 있습니다.
+전체 파이프라인은 원본 CSV나 커밋된 패널에서 시작합니다. 패널에서 시작하면 집계 단계만 건너뛰고 KPI·피처부터 같은 코드로 다시 계산합니다. 자세한 옵션과 산출물은 [code/README.md](code/README.md), 단계 구성은 [code/docs/PIPELINE.md](code/docs/PIPELINE.md)에 있습니다.
 
 ```bash
 python scripts/run_mvp.py --raw_csv <iMbank_data.csv.csv 경로> --external_dir <외부 데이터 폴더>
+python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --skip_train --model_dir outputs/models --out_dir <출력 폴더>
 ```
 
 ## 팀
@@ -115,10 +116,10 @@ python scripts/run_mvp.py --raw_csv <iMbank_data.csv.csv 경로> --external_dir 
 
 ## 한계
 
-- 원본 데이터가 저장소에 없어 `run_mvp.py` 전체 실행 결과는 이 저장소만으로 재현할 수 없습니다.
-- 커밋된 `code/outputs/dashboard/03_risk_watchlist.html`은 심각도 표시 오류를 고치기 전에 만든 파일이라, 44건이 모두 "참고 (0.0%)"로 나오고 긴급·주의 건수가 0으로 표시됩니다. 원본 데이터로 `run_mvp.py`를 다시 실행하면 CRITICAL은 긴급, HIGH는 주의로 표시됩니다.
+- 원본 데이터가 저장소에 없어 집계 단계(고객 단위 → 세그먼트-월)는 이 저장소만으로 다시 실행할 수 없습니다. 그 뒤 단계는 커밋된 패널로 실행할 수 있습니다(`--panel_path`). 커밋된 패널의 기초 열에서 현재 코드로 다시 계산하면 패널 383열이 모두 재현됩니다(`code/tests/test_golden_panel.py`).
+- 커밋된 `code/outputs/dashboard/03_risk_watchlist.html`은 심각도 표시 오류를 고치기 전에 만든 파일이라, 44건이 모두 "참고 (0.0%)"로 나오고 긴급·주의 건수가 0으로 표시됩니다. `run_mvp.py`를 다시 실행하면 CRITICAL은 긴급, HIGH는 주의로 표시됩니다.
 - R²와 RMSE는 log1p/signed log1p로 변환한 척도에서 계산한 값입니다. 코드가 계산하는 SMAPE는 0~2 범위의 비율입니다. 카드총사용 1개월 평가에서는 대상의 약 50%가 실제값 0이라 SMAPE가 1.17로 나옵니다. 발표 자료의 "SMAPE 1.17%"는 이 비율을 퍼센트로 적은 것입니다.
-- `add_rolling_features`는 세그먼트별로 한 달 미룬 값에 rolling을 세그먼트 구분 없이 적용하므로, 각 세그먼트의 처음 몇 달(창 길이 - 1개월)은 앞 세그먼트의 값이 섞인 평균·표준편차가 됩니다. 결과를 위치 기준 인덱스로 되돌려 넣기 때문에 입력 행이 (세그먼트, 월) 순서로 정렬되어 있지 않으면 다른 행에 값이 들어갑니다. 저장된 모델이 이 피처로 학습되어 있어 고치려면 원본 데이터로 다시 학습해야 합니다.
+- `add_rolling_features`는 세그먼트별로 한 달 미룬 값에 rolling을 세그먼트 구분 없이 적용하므로, 각 세그먼트의 처음 몇 달(창 길이 - 1개월)은 앞 세그먼트의 값이 섞인 평균·표준편차가 됩니다. 결과를 위치 기준 인덱스로 되돌려 넣기 때문에 입력 행이 (세그먼트, 월) 순서로 정렬되어 있지 않으면 다른 행에 값이 들어갑니다. 저장된 모델이 이 피처로 학습되어 있어 고친 뒤에는 모델을 다시 학습해야 합니다(커밋된 패널로 가능).
 - `run_mvp.py`의 계층 조정(`reconcile_forecasts`, `method="mint"`)은 상위 수준의 별도 예측 없이 하위 합계를 목표값으로 쓰기 때문에 조정량이 항상 0입니다. 음수 예측을 0으로 바꾸는 효과만 있는데, 기본 실행에서는 조정 대상 KPI(예금·대출·카드·디지털·FX)의 예측이 역변환 단계에서 이미 0 이상이라 결과가 바뀌지 않습니다.
 - 드리프트 점검의 PSI는 기준 기간과 현재 기간을 각각 다른 구간 경계로 나눠 계산하므로, 분포가 그대로 이동한 경우를 잡지 못합니다.
 - 딥러닝 실험(`scripts/deep_learning_models.py`)의 R²는 원 단위 값을 표준화해 계산하므로 위 LightGBM 표와 직접 비교할 수 없습니다.

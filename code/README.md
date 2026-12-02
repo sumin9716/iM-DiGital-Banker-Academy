@@ -10,7 +10,8 @@ Python 3.10 이상이 필요합니다(3.11에서 확인).
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt        # 기본 패키지 + pytest, ruff
-pip install -r requirements-optional.txt   # 선택: 앙상블(XGBoost/CatBoost/Optuna), 딥러닝(PyTorch 등)
+pip install -r requirements-optional.txt   # 선택: 앙상블(XGBoost/CatBoost/Optuna), 딥러닝(PyTorch 등), SHAP
+pip install -r requirements-lock.txt       # 산출물을 재현할 때: 검증한 정확한 버전
 ```
 
 | 파일 | 용도 |
@@ -18,6 +19,7 @@ pip install -r requirements-optional.txt   # 선택: 앙상블(XGBoost/CatBoost/
 | `requirements.txt` | 기본 파이프라인(`run_mvp.py`, `evaluate_models.py`, `monitoring_report.py`, `advanced_features.py`) |
 | `requirements-optional.txt` | `--model_strategy ensemble/auto`, `advanced_model_improvements.py`, `deep_learning_models.py`, `transformer_tuning.py` |
 | `requirements-dev.txt` | 테스트(pytest)와 정적 검사(ruff) |
+| `requirements-lock.txt` | 테스트와 패널 모드 실행을 확인한 환경(Python 3.13)의 정확한 버전 |
 
 저장된 모델(`outputs/models/*.pkl`)은 numpy 2.x로 직렬화되어 있어 numpy 2.0 이상이 필요합니다.
 
@@ -33,27 +35,35 @@ pip install -r requirements-optional.txt   # 선택: 앙상블(XGBoost/CatBoost/
 ### 전체 파이프라인
 
 ```bash
+# 원본에서 시작
 python scripts/run_mvp.py --raw_csv <iMbank_data.csv.csv 경로> --external_dir <외부 데이터 폴더>
+# 커밋된 패널에서 시작(원본 불필요). 커밋된 모델을 쓰고 결과는 다른 폴더에
+python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --skip_train --model_dir outputs/models --out_dir <출력 폴더>
 ```
 
 | 옵션 | 기본값 | 설명 |
 |------|--------|------|
-| `--raw_csv` | (필수) | 내부 원본 CSV |
+| `--raw_csv` / `--panel_path` | 둘 중 하나 필수 | 내부 원본 CSV, 또는 저장된 세그먼트 패널. 패널은 KPI·피처 열을 지우고 기초 열에서 다시 계산함 |
 | `--encoding` | `cp949` | 원본 인코딩. 실패하면 euc-kr, utf-8-sig, utf-8 순으로 다시 시도 |
 | `--out_dir` | `outputs` | 산출물 폴더 |
 | `--external_dir` / `--use_external` | 없음 | 거시 지표 사용 여부와 폴더 |
 | `--test_start`, `--test_end` | `202401`, `202412` | 평가 구간(YYYYMM). `--train_end`를 안 주면 학습은 `test_start` 직전 달까지 |
-| `--skip_train` | 꺼짐 | 학습하지 않고 `outputs/models/`의 모델을 불러옴 |
+| `--skip_train` | 꺼짐 | 학습하지 않고 `--model_dir`의 모델을 불러옴. 모델 파일이 없거나 피처 버전이 다르면 멈춤 |
+| `--model_dir` | `<out_dir>/models` | `--skip_train`에서 모델을 읽을 폴더. 학습한 모델은 항상 `<out_dir>/models`에 저장 |
 | `--model_strategy` | `lgbm` | `ensemble`, `auto`는 선택 의존성이 필요하며 없으면 `lgbm`으로 대체 |
+| `--strict` | 꺼짐 | 실패해도 넘어가던 단계(대시보드 00·02·05, PDF, enhanced 액션, 유사도, FX)가 실패하면 멈춤 |
+| `--overwrite_panel` | 꺼짐 | 패널 모드에서 입력 패널과 같은 경로에 다시 계산한 패널을 씀 |
 
-단계는 원본 로드 → 세그먼트-월 집계 → 전체 패널 → KPI 계산 → (거시 지표 병합) → lag·rolling·변화율 피처 → KPI·예측 시점별 LightGBM 학습과 평가 → 다음 1~3개월 예측 → 잔차 경보와 워치리스트 → 피처 기여도 설명 → 액션 추천 → 대시보드·PDF 순입니다.
+단계는 원본 로드 → 세그먼트-월 집계 → 전체 패널(패널 모드는 여기까지 저장 패널로 대체) → KPI 계산 → (거시 지표 병합) → lag·rolling·변화율 피처 → KPI·예측 시점별 LightGBM 학습과 평가 → 다음 1~3개월 예측 → 잔차 경보와 워치리스트 → 피처 기여도 설명 → 액션 추천 → FX 레짐(일별 환율 파일, 없으면 패널의 월별 환율) → 대시보드·PDF 순입니다. 단계 함수와 단계 사이 데이터 계약은 [docs/PIPELINE.md](docs/PIPELINE.md)에 있습니다.
+
+실행마다 `<out_dir>/run_manifest.json`에 실행 id, 인자, 입력 파일 해시, 이번 실행이 만든 파일, 실패한 단계, 이번 실행이 만들지 않았는데 남아 있는 이전 산출물(`stale_outputs`)을 기록합니다. 패널 모드의 딥러닝 순유입 예측은 건너뜁니다.
 
 ### 원본 없이 실행할 수 있는 스크립트
 
 ```bash
 pytest                                   # 단위 테스트 (합성 데이터)
 ruff check .                             # 정적 검사 (설정: ruff.toml)
-python scripts/evaluate_models.py        # outputs/models/*.pkl을 커밋된 패널로 재평가 → outputs/model_evaluation.csv
+python scripts/evaluate_models.py        # outputs/models/*.pkl을 커밋된 패널로 재평가 → outputs/model_evaluation.csv (피처 버전이 다르면 멈춤)
 python scripts/monitoring_report.py      # 마지막 달과 직전 6개월의 PSI 비교 → outputs/monitoring/
 python scripts/advanced_features.py      # XAI 대상 피처 목록, CI·시나리오 설정, 세그먼트 클러스터링 → outputs/advanced_features/
 ```
@@ -73,7 +83,7 @@ python scripts/advanced_features.py      # XAI 대상 피처 목록, CI·시나�
 
 | 경로 | 만드는 코드 | 내용 |
 |------|-------------|------|
-| `outputs/segment_panel.parquet` | `run_mvp.py` | 세그먼트 2,038개 × 36개월 피처 패널 |
+| `outputs/segment_panel.parquet` | `run_mvp.py` | 세그먼트 2,038개 × 36개월 피처 패널. 이후 실행은 옆에 `segment_panel.meta.json`(피처 버전 등)을 함께 씀 |
 | `outputs/models/lgbm_{KPI}_h{1,2,3}.pkl` | `run_mvp.py` | KPI 6개 × 예측 시점 3개 LightGBM 모델 |
 | `outputs/dashboard/00~03, 05` | `run_mvp.py` | 경영 요약, 전체 현황, 성장 예측, 리스크 워치리스트, FX 레이더 |
 | `outputs/dashboard/06_performance_summary.html` | `imradar.pipelines.performance_dashboard` | 모델 성과 종합 |
@@ -83,7 +93,7 @@ python scripts/advanced_features.py      # XAI 대상 피처 목록, CI·시나�
 | `outputs/advanced_features/*.json` | `advanced_features.py` | XAI 대상 피처, CI 설정, 시나리오 가정, 외부 지표 최신값 |
 | `outputs/deep_learning/*.pkl`, `outputs/transformer_tuning/transformer_tuned.pt` | 딥러닝 스크립트 | 스케일러·메타데이터, 튜닝된 Transformer 가중치 |
 
-`run_mvp.py`가 만들지만 커밋되지 않는 파일: `forecast_metrics.csv`, `forecasts/segment_forecasts_next.csv`, `watchlist_alerts.csv`, `watchlist_drivers.csv`, `actions_top.csv`, `actions_enhanced.csv`, `actions_with_similarity.csv`, `segment_similarity_report.csv`, `fx_segment_scores.csv`(외부 환율 자료가 있을 때).
+`run_mvp.py`가 만들지만 커밋되지 않는 파일: `forecast_metrics.csv`, `forecasts/segment_forecasts_next.csv`, `watchlist_alerts.csv`, `watchlist_drivers.csv`, `actions_top.csv`, `actions_enhanced.csv`, `actions_with_similarity.csv`, `segment_similarity_report.csv`, `fx_segment_scores.csv`(일별 환율 파일이나 패널의 월별 환율 열이 있을 때). `run_manifest.json`과 `segment_panel.meta.json`도 실행마다 새로 씁니다.
 
 ## 모듈 구성
 
@@ -94,10 +104,12 @@ src/imradar/
 ├── data/
 │   ├── io.py               # 인코딩을 바꿔 가며 CSV 읽기
 │   ├── preprocess.py       # 세그먼트-월 집계, 전체 패널 구축
+│   ├── panel_store.py      # 저장 패널에서 기초 열 읽기(load_base_panel), 패널·메타 저장
 │   └── external.py         # 거시 지표 로더와 패널 병합, 거시 lag 피처
 ├── features/
 │   ├── kpi.py              # KPI·파생 지표, 학습 대상 컬럼(TARGET_COLS)과 역변환
-│   └── lags.py             # lag, rolling, 변화율 피처
+│   ├── lags.py             # lag, rolling, 변화율 피처
+│   └── version.py          # FEATURE_VERSION과 모델-패널 버전 검사
 ├── models/
 │   ├── forecast_lgbm.py    # LightGBM 학습·예측·평가 (ForecastModel)
 │   ├── forecast_ensemble.py# LightGBM+XGBoost+CatBoost 앙상블 (선택 의존성)
@@ -109,17 +121,19 @@ src/imradar/
 │   └── backtest.py         # 롤링 백테스트 유틸
 ├── explain/lgbm_contrib.py # 피처 기여도와 설명 문장
 ├── recommend/              # 규칙 기반 액션(rules, enhanced_rules), 원인 요약, 유사 세그먼트
-├── pipelines/              # HTML 대시보드, 경영 요약, 성과 종합, PDF 리포트
+├── pipelines/              # run_mvp 단계 함수(mvp, build_panel, forecasting, alerting, actions, fx, render,
+│                           # manifest)와 HTML 대시보드, 경영 요약, 성과 종합, PDF 리포트
 └── ops/monitoring.py       # PSI 드리프트
 ```
 
 ## 개발
 
 - 커밋 전에 `pytest`와 `ruff check .`를 실행합니다.
-- `outputs/models/*.pkl`은 `imradar.models.forecast_lgbm.ForecastModel`을 pickle로 저장한 것입니다. 이 클래스의 이름, 모듈 경로, 필드를 바꾸면 저장된 모델을 불러올 수 없습니다.
+- `outputs/models/*.pkl`은 `imradar.models.forecast_lgbm.ForecastModel`을 pickle로 저장한 것입니다. 이 클래스의 이름이나 모듈 경로를 바꾸거나 필드를 지우면 저장된 모델을 불러올 수 없습니다. 기본값이 있는 필드를 추가하는 것은 호환됩니다(옛 pkl은 기본값으로 읽힘. 예: `feature_version`).
+- 같은 열 이름으로 값이 바뀌는 피처 수정을 하면 `features/version.py`의 `FEATURE_VERSION`을 올립니다. 그러면 이전 버전으로 학습한 모델은 `run_mvp.py --skip_train`과 `evaluate_models.py`에서 오류로 멈춥니다.
 - 학습 대상 컬럼과 역변환은 `features/kpi.py`의 `TARGET_COLS`, `inverse_target_transform`만 고칩니다. 스크립트에 따로 복사하지 않습니다.
 - XGBoost, CatBoost, Optuna, PyTorch는 선택 의존성입니다. 이 패키지를 쓰는 모듈은 import 시점에 실패하지 않고, 실제로 학습할 때 설치 안내와 함께 `ImportError`를 냅니다(`forecast_ensemble.py`의 `_require_ensemble_deps` 참고).
-- 원본 데이터와 파생 CSV는 커밋하지 않습니다. `run_mvp.py`를 고쳤다면 원본과 같은 컬럼 구조의 합성 CSV로 수정 전후 산출물을 비교해 보는 것이 안전합니다.
+- 원본 데이터와 파생 CSV는 커밋하지 않습니다. `run_mvp.py`를 고쳤다면 원본과 같은 컬럼 구조의 합성 CSV로 수정 전후 산출물을 비교해 보는 것이 안전합니다. `tests/test_pipeline_run.py`(slow)가 합성 원천으로 원천 모드와 패널 모드를 끝까지 실행합니다. 느린 테스트를 빼려면 `pytest -m "not slow"`.
 - `code/.gitignore`는 `outputs/segment_panel.parquet`와 `outputs/models/`를 무시 대상으로 적고 있지만 두 경로는 이미 커밋되어 있어 계속 추적됩니다. 새로 학습한 모델을 커밋할지는 데이터 공개 범위에 따라 정합니다.
 
 ## 문서
@@ -127,6 +141,7 @@ src/imradar/
 | 문서 | 내용 |
 |------|------|
 | `docs/PROJECT_SPEC.md` | 문제 정의, KPI, 엔진 구성 요약 |
+| `docs/PIPELINE.md` | `run_mvp.py` 단계 함수와 단계 사이 데이터 계약, 실행 기록, 피처 버전 |
 | `docs/MODEL_SUMMARY.md` | 발표 당시 모델 성능, 피처, 하이퍼파라미터 정리 |
 | `docs/DEMO_GUIDE.md`, `docs/PRESENTATION_GUIDE.md`, `docs/PRESENTATION_OUTLINE.md` | 시연·발표 진행 자료 |
 | `docs/OPS_GUIDE.md` | `auto_retrain.py`, `monitoring_report.py` 실행 예시 |
