@@ -23,6 +23,8 @@ import lightgbm as lgb
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.feature_selection import SelectFromModel
 
+from imradar.features.version import FEATURE_VERSION, LEGACY_FEATURE_VERSION
+
 # xgboost/catboost/optuna는 requirements-optional.txt의 선택 의존성이다.
 # 없어도 모듈은 import되도록 해서 LightGBM만 쓰는 스크립트(evaluate_models.py 등)가
 # 기본 설치로 동작하게 하고, 앙상블을 실제로 학습할 때만 오류를 낸다.
@@ -82,6 +84,8 @@ class EnsembleModel:
     feature_importance: Optional[pd.DataFrame] = None
     cv_scores: Optional[Dict[str, float]] = None
     train_residual_std: float = 0.0
+    # 학습에 쓴 피처 정의 버전(옛 pkl은 v1)
+    feature_version: str = LEGACY_FEATURE_VERSION
 
     def save(self, path: Path) -> None:
         with open(path, 'wb') as f:
@@ -533,6 +537,7 @@ def train_ensemble_forecast(
         feature_importance=feature_importance,
         cv_scores=cv_scores,
         train_residual_std=train_residual_std,
+        feature_version=FEATURE_VERSION,
     )
 
 

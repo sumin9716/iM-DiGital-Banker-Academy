@@ -13,6 +13,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import TimeSeriesSplit
 
 from imradar.config import RadarConfig
+from imradar.features.version import FEATURE_VERSION, LEGACY_FEATURE_VERSION
 
 
 @dataclass
@@ -26,6 +27,8 @@ class ForecastModel:
     feature_importance: Optional[pd.DataFrame] = None
     cv_scores: Optional[Dict[str, List[float]]] = None
     train_residual_std: float = 0.0  # For prediction intervals
+    # 학습에 쓴 피처 정의 버전. 필드가 생기기 전에 저장된 pkl은 기본값 v1로 읽힌다.
+    feature_version: str = LEGACY_FEATURE_VERSION
 
     def save(self, path: Path) -> None:
         """모델을 파일로 저장"""
@@ -250,6 +253,7 @@ def train_lgbm_forecast(
         feature_importance=feature_importance,
         cv_scores=cv_scores,
         train_residual_std=train_residual_std,
+        feature_version=FEATURE_VERSION,
     )
 
 
