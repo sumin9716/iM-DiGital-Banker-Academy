@@ -110,12 +110,43 @@ class RadarConfig:
 
     # Recommendation Thresholds
     # 한도소진율 임계(정의 확인 필요, features/kpi.py 참고)
-    liquidity_stress_util_threshold: float = 0.70  # rules: 이 값 이상 + 순유출
-    enhanced_liquidity_util_threshold: float = 0.60  # enhanced: 이 값 이상이면 발동
-    enhanced_liquidity_util_outflow_threshold: float = 0.40  # enhanced: 순유출이면 이 값 이상에서 발동
-    liquidity_critical_util_threshold: float = 0.80  # enhanced: 긴급도 CRITICAL
+    liquidity_stress_util_threshold: float = 0.70  # 한도 사용 점검(정보성): 이 값 이상 + 순유출
     digital_onboard_threshold: float = 0.40
     auto_transfer_threshold: float = 0.15
+
+    # 추천(recommend.enhanced_rules). 금액 단위 백만원
+    nba_min_customers: int = 1  # 당월 고객 수 하한(features.eligibility의 current 기준)
+    nba_top_k_per_segment: int = 5
+    nba_max_per_category: int = 2  # 세그먼트 목록에서 같은 범주 최대 건수
+    nba_top_n_global: int = 200  # 전역 목록(actions_top.csv) 건수
+    nba_max_type_share: float = 0.40  # 전역 목록에서 한 유형의 최대 비중
+    # 변화율 분모 하한(실질성 하한). 예금과 그 흐름인 순유입만 100백만원, 나머지(대출·카드·FX)는 기본값
+    nba_pct_min_base: Dict[str, float] = field(default_factory=lambda: {"예금총잔액": 100.0, "순유입": 100.0})
+    nba_pct_default_min_base: float = 1.0
+    nba_defense_drop_pct: float = 0.02  # 예금 예측 하락률 초과 → 방어(순유출이면 이탈 방지)
+    nba_growth_pct: float = 0.02  # 예금·순유입 예측 증가율 초과 → 성장
+    nba_loan_growth_pct: float = 0.03
+    nba_credit_loan_growth_pct: float = 0.10  # 대출 급증 예측 + 순유출 → 신용 점검(대출 확대 대신)
+    nba_card_drop_pct: float = 0.10
+    nba_loan_min: float = 1.0  # 대출 보유로 보는 최소 잔액
+    nba_static_pct: float = 0.02  # 정적 유형(교차판매·디지털·한도 점검)은 관련 금액의 이 비율 변화로 점수화
+    nba_info_score_cap: float = 5.0  # 정보성 유형(한도 사용 점검) 점수 상한
+    # 등급: 고객 1인당 예금 하한(백만원). 세그먼트 합계는 고객 수를 따라간다
+    nba_tier_per_customer: Dict[str, float] = field(default_factory=lambda: {
+        "VVIP": 1000.0, "VIP": 100.0, "우수": 50.0,
+    })
+    # 교차판매·디지털 조건(고객 1인당, 백만원)
+    nba_xsell_loan_dep_pc: float = 50.0
+    nba_xsell_card_dep_pc: float = 30.0
+    nba_xsell_card_max_pc: float = 5.0
+    nba_xsell_fx_dep_pc: float = 100.0
+    nba_invest_net_ratio: float = 0.05  # 투자상품: 순유입 / 예금
+    nba_digital_dep_pc: float = 10.0
+    nba_digital_premium_share: float = 0.70
+    nba_fx_min: float = 1.0  # FX 이용으로 보는 최소 금액
+    # FX총액 단위와 FX 레짐 연결을 확인하기 전까지 끔
+    nba_enable_cross_sell_fx: bool = False
+    nba_enable_fx_rules: bool = False  # FX_EXPANSION·FX_RISK·ENGAGEMENT_DROP
 
     # Feature Engineering
     lag_periods: List[int] = field(default_factory=lambda: [1, 2, 3, 6, 12])
