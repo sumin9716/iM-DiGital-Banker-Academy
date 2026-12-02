@@ -32,6 +32,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Directory to load models from with --skip_train (default: <out_dir>/models)",
     )
+    parser.add_argument(
+        "--model_selection",
+        default=None,
+        help="Model selection file (model_registry.json from scripts/backtest_models.py). "
+        "Default: <out_dir>/models when training, <model_dir> with --skip_train",
+    )
     parser.add_argument("--external_dir", default=None, help="Path to external data directory (optional)")
     parser.add_argument("--train_end", default=None, help="Train end month (YYYYMM), e.g., 202411. If not set, use all.")
     parser.add_argument("--test_start", default="202401", help="Backtest start month (YYYYMM)")

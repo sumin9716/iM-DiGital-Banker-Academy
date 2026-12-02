@@ -24,7 +24,8 @@ from imradar.pipelines.build_panel import (
     build_feature_panel,
     resolve_external_dir,
 )
-from imradar.pipelines.forecasting import TrainResult, predict_next, train_models
+from imradar.models.selection import MODEL_REGISTRY_NAME
+from imradar.pipelines.forecasting import TrainResult, model_label, predict_next, train_models
 from imradar.pipelines.fx import FxResult, build_fx
 from imradar.pipelines.manifest import RunManifest
 from imradar.pipelines.render import RenderInputs, render_outputs
@@ -43,6 +44,8 @@ class MvpOptions:
     encoding: str = "cp949"
     out_dir: str = os.path.join(CODE_ROOT, "outputs")
     model_dir: Optional[str] = None  # --skip_train에서 모델을 읽을 폴더(기본 out_dir/models)
+    # 모델 선택표(model_registry.json, scripts/backtest_models.py 출력). 기본: 학습 시 out_dir/models, --skip_train 시 model_dir
+    model_selection: Optional[str] = None
     external_dir: Optional[str] = None
     use_external: bool = False
     train_end: Optional[str] = None
@@ -148,52 +151,53 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
         path=manifest.rel(panel_out),
     )
 
-    # [6] 학습 또는 로드
+    # [6] 선택표대로 모델 세 벌(eval·asof·prod) 학습 또는 로드
     train_end, test_start, test_end = _month_window(opts)
     save_dir = os.path.join(out_dir, "models")
     load_dir = opts.model_dir or save_dir
+    selection = opts.model_selection or os.path.join(load_dir if opts.skip_train else save_dir, MODEL_REGISTRY_NAME)
+    last_month = panel_fe["month"].max()
     tr = train_models(
         panel_fe,
         fp.model_targets,
         cfg,
+        selection=selection,
         save_dir=save_dir,
         load_dir=load_dir,
         skip_train=opts.skip_train,
         train_end=train_end,
         test_start=test_start,
         test_end=test_end,
+        alert_month=last_month,
         panel_feature_version=fp.feature_version,
         on_saved=manifest.add_output,
     )
+    learned = [e["model"] for reg in (tr.eval, tr.asof, tr.prod) for e in reg.values() if e["type"] == "lgbm"]
     manifest.update(
         "models",
+        selection=os.path.abspath(selection),
+        types={f"{k}_h{h}": model_label(e) for (k, h), e in tr.prod.items()},
+        alert_month=last_month.strftime("%Y-%m"),
         load_dir=os.path.abspath(load_dir) if opts.skip_train else None,
         loaded=[os.path.abspath(p) for p in tr.loaded],
         trained=[manifest.rel(p) for p in tr.trained],
-        feature_versions=sorted({model_feature_version(e["model"]) for e in tr.registry.values()}),
+        feature_versions=sorted({model_feature_version(m) for m in learned}),
     )
     if not tr.metrics.empty:
         print(f"Saved metrics: {manifest.write_csv(tr.metrics, 'forecast_metrics.csv')}")
 
-    # [7] 다음 1~3개월 예측
-    last_month = panel_fe["month"].max()
+    # [7] 다음 1~3개월 예측(운영 모델)
     print(f"[7/8] Forecast next horizons from last observed month={last_month.date()}")
-    fc = predict_next(
-        panel_fe,
-        tr.registry,
-        fp.model_targets,
-        cfg,
-        segment_meta=fp.segment_meta,
-    )
+    fc = predict_next(panel_fe, tr.prod, fp.model_targets, cfg)
     if not fc.empty:
         print(f"Saved next forecasts: {manifest.write_csv(fc, os.path.join('forecasts', 'segment_forecasts_next.csv'))}")
 
-    # 마지막 달 경보·워치리스트·설명
-    alerts = score_alerts_for_month(panel_fe, tr.registry, fp.model_targets, last_month)
+    # 마지막 달 경보·워치리스트·설명. 경보 대상 월의 라벨을 보지 않은 as-of 모델(기준선이면 기준선)을 쓴다
+    alerts = score_alerts_for_month(panel_fe, tr.asof, fp.model_targets, last_month)
     watchlist = build_watchlist_for_month(alerts, fp.segment_meta, top_n=opts.topn_watchlist)
     if not watchlist.empty:
         print(f"Saved watchlist: {manifest.write_csv(watchlist, 'watchlist_alerts.csv')}")
-    drivers = build_drivers(alerts, watchlist, panel_fe, tr.registry, fp.model_targets, last_month)
+    drivers = build_drivers(alerts, watchlist, panel_fe, tr.asof, fp.model_targets, last_month)
     if not drivers.empty:
         print(f"Saved drivers: {manifest.write_csv(drivers, 'watchlist_drivers.csv')}")
 

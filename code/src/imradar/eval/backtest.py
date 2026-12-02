@@ -47,6 +47,8 @@ DEFAULT_WINDOW = 3
 DEFAULT_BASELINES = tuple(BASELINES)
 WINDOW_KEYS = ("model", "kpi", "horizon", "train_end")
 POOLED_KEYS = ("model", "kpi", "horizon")
+# 레지스트리 기준선 타입 → 평가 행에서 그 예측을 담은 열
+BASELINE_COLUMNS = {"naive": "y_now", "seasonal_naive": "y_snaive"}
 # 요약 JSON에 남기는 지표
 SUMMARY_KEYS = ("n", "r2", "skill", "wape", "wape_naive", "sum_ratio", "medae_log", "medae_log_naive", "win_rate")
 
@@ -87,6 +89,7 @@ class FunctionForecaster:
 
 class RegistryForecaster:
     """학습이 끝난 모델((kpi, h) → {'type', 'model'} 또는 ForecastModel)을 후보로 쓴다. fit은 하지 않는다.
+    기준선 항목(type naive·seasonal_naive)은 평가 행의 y_now·y_snaive를 낸다.
 
     trained_through: 모델 학습 행의 마지막 원점월. 주면 학습 라벨(trained_through + h)이 평가 첫 원점월보다
     뒤인 창에서 멈춘다(표본 내 평가 방지). 모르면 None이고, 그때는 호출자가 학습 구간을 확인한다.
@@ -103,6 +106,8 @@ class RegistryForecaster:
         self.panel_version = panel_version
         for (kpi, h), entry in registry.items():
             model = entry["model"] if isinstance(entry, dict) else entry
+            if model is None:  # 기준선 항목(naive, seasonal_naive)
+                continue
             check_model_feature_version(model, panel_version, label=f"{name} {kpi} h={h}")
 
     def fit(self, train: pd.DataFrame, task: Task) -> "RegistryForecaster":
@@ -116,6 +121,8 @@ class RegistryForecaster:
             raise KeyError(f"{self.name}: ({task.kpi}, h={task.horizon}) 모델이 없습니다")
         if not isinstance(entry, dict):
             entry = {"type": "lgbm", "model": entry}
+        if entry["type"] in BASELINE_COLUMNS:
+            return frame[BASELINE_COLUMNS[entry["type"]]].to_numpy(dtype="float64")
         if self.trained_through is not None and len(frame):
             label_max = self.trained_through + pd.DateOffset(months=task.horizon)
             first = frame["month"].min()

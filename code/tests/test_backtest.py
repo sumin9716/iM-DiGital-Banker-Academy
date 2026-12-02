@@ -283,6 +283,21 @@ def test_registry_forecaster_uses_trained_models_and_blocks_in_sample_windows(ta
         forecast_table(target_panel, [reg], tasks=[Task("순유입", "slog1p_순유입", 1)], train_ends=["2023-06"])
 
 
+def test_registry_forecaster_accepts_baseline_entries(target_panel):
+    """선택표의 기준선 항목(pkl 없음)은 평가 행의 지속성·계절 나이브 값을 낸다."""
+    from imradar.pipelines.forecasting import baseline_entry
+
+    tasks = [Task("예금총잔액", "log1p_예금총잔액", 1), Task("순유입", "slog1p_순유입", 1)]
+    reg = RegistryForecaster("base", {
+        ("예금총잔액", 1): baseline_entry("naive", "예금총잔액", "log1p_예금총잔액", 1),
+        ("순유입", 1): baseline_entry("seasonal_naive", "순유입", "slog1p_순유입", 1),
+    }, trained_through="2023-06")
+    table = forecast_table(target_panel, [Persistence(), SeasonalNaive(), reg], tasks=tasks, train_ends=["2023-06"])
+    t = table.set_index(["model", "kpi", "segment_id", "month"]).sort_index()["y_pred_t"]
+    np.testing.assert_allclose(t.loc["base", "예금총잔액"], t.loc["persistence", "예금총잔액"])
+    np.testing.assert_allclose(t.loc["base", "순유입"], t.loc["seasonal_naive", "순유입"])
+
+
 def test_registry_forecaster_checks_feature_version_and_columns(target_panel):
     """다른 피처 정의로 학습한 모델(예: v1 커밋 pkl을 v2 패널에)은 같은 열 이름이어도 값 정의가 달라 멈춘다."""
     from imradar.models.forecast_lgbm import ForecastModel

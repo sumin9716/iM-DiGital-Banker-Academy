@@ -84,3 +84,16 @@ def test_evaluate_models_stops_when_model_features_are_missing(panel_and_model, 
     with pytest.raises(SystemExit, match="패널에 없습니다"):
         _load_script().main(_argv(panel_path, model_dir, out_csv))
     assert not out_csv.exists()
+
+
+def test_evaluate_models_reads_eval_folder_of_three_model_sets(panel_and_model, tmp_path):
+    """모델 세 벌 폴더(eval·asof·prod)가 있으면 평가용(eval)만 평가한다."""
+    panel_path, model_dir = panel_and_model
+    for role in ("eval", "prod"):
+        (model_dir / role).mkdir()
+        (model_dir / role / "lgbm_예금총잔액_h1.pkl").write_bytes((model_dir / "lgbm_예금총잔액_h1.pkl").read_bytes())
+    (model_dir / "lgbm_예금총잔액_h1.pkl").unlink()
+    out_csv = tmp_path / "eval.csv"
+    _load_script().main(_argv(panel_path, model_dir, out_csv))
+    df = pd.read_csv(out_csv)
+    assert len(df) == 1 and df["model_type"].tolist() == ["lgbm_level_log"]

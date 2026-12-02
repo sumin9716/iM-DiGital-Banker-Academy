@@ -42,7 +42,7 @@ def _parse_horizon(name: str) -> int:
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(description="Evaluate all saved models")
+    parser = argparse.ArgumentParser(description="Evaluate saved evaluation models (<model_dir>/eval/*.pkl)")
     parser.add_argument("--panel_path", default=str(REPO_ROOT / "outputs" / "segment_panel.parquet"))
     parser.add_argument("--model_dir", default=str(REPO_ROOT / "outputs" / "models"))
     parser.add_argument("--out_csv", default=str(REPO_ROOT / "outputs" / "model_evaluation.csv"))
@@ -60,8 +60,12 @@ def main(argv=None) -> None:
     test_start = to_month_start(args.test_start) if args.test_start else None
     test_end = to_month_start(args.test_end) if args.test_end else None
 
+    # 모델 세 벌을 폴더로 나눈 뒤로는 평가용(<model_dir>/eval)만 평가한다. eval 폴더가 없으면 예전처럼 model_dir 바로 아래
+    model_dir = Path(args.model_dir)
+    if (model_dir / "eval").is_dir():
+        model_dir = model_dir / "eval"
     rows = []
-    for path in sorted(Path(args.model_dir).glob("*.pkl")):
+    for path in sorted(model_dir.glob("*.pkl")):
         name = path.name
         horizon = _parse_horizon(name)
         with open(path, "rb") as f:
@@ -84,7 +88,7 @@ def main(argv=None) -> None:
         )
         target_col = fm.kpi
         kpi = TARGET_TO_KPI.get(target_col, target_col)
-        model_type = "lgbm"
+        model_type = f"lgbm_{getattr(fm, 'target_mode', 'level_log') or 'level_log'}"
 
         metrics.update({
             "model_type": model_type,
