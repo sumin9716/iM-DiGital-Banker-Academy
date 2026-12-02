@@ -30,6 +30,7 @@ from imradar.recommend.enhanced_rules import (
     DEPOSIT,
     FX,
     LOAN,
+    NET,
     PRED_KPIS,
     pct_change,
     recommend_enhanced_actions,
@@ -42,7 +43,7 @@ HIT_RULES: Dict[str, tuple] = {
     "CHURN_PREVENTION": (DEPOSIT, -1, 0.05, 1.0),
     "ENGAGEMENT_DROP": (DEPOSIT, -1, 0.05, 1.0),
     "DEPOSIT_GROWTH": (DEPOSIT, 1, 0.05, 1.0),
-    "GROWTH_OPPORTUNITY": (DEPOSIT, 1, 0.05, 1.0),
+    "GROWTH_OPPORTUNITY": (NET, 1, 0.05, 1.0),  # 트리거 KPI(순유입) 증가
     "LOAN_EXPANSION": (LOAN, 1, 0.05, 1.0),
     "CREDIT_RISK": (LOAN, 1, 0.05, 1.0),
     "CARD_DROP": (CARD, -1, 0.10, 0.0),

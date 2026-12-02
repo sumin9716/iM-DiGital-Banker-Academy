@@ -74,6 +74,15 @@ def test_outcomes_hit_rule_and_active_rows():
     assert out.loc["s00", "outflow"] == pytest.approx(800 * 0.2)
 
 
+def test_growth_opportunity_hit_follows_net_inflow_not_deposit():
+    # 성장 기회는 순유입 증가 예측이 트리거이므로 적중도 다음 달 순유입 증가로 본다
+    panel = _panel(4)
+    panel.loc[(panel.segment_id == "s00") & (panel.month == MONTHS[2]), "순유입"] = 10.0
+    out = outcomes(panel, MONTHS[1], RadarConfig())
+    assert bool(out.loc["s00", "hit_GROWTH_OPPORTUNITY"])  # 예금은 감소하지만 순유입은 1 → 10
+    assert not bool(out.loc["s01", "hit_GROWTH_OPPORTUNITY"])  # 예금은 증가하지만 순유입은 그대로
+
+
 def test_prediction_builders():
     panel = _panel(2)
     m = MONTHS[1:2]
