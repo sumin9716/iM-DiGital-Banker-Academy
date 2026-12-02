@@ -50,6 +50,7 @@ def test_evaluate_models_runs_when_versions_match(panel_and_model, tmp_path):
     cols = df.columns.tolist()
     assert cols[:8] == ["model_type", "kpi", "target_col", "horizon", "model_file", "feature_version", "n", "r2"]
     assert cols.index("wape") < cols.index("sum_ratio") < cols.index("sum_ratio_naive") < cols.index("pos_win_rate")
+    assert cols.index("pos_medae_log_naive") < cols.index("pos_medae_log_snaive") < cols.index("pos_win_rate")
     # 0↔양수 전이 행이 좌우하는 로그 MSE skill은 대표 지표 뒤로
     assert cols.index("obs_wape_naive") < cols.index("skill") and cols.index("pos_win_rate") < cols.index("mae")
     assert {"r2_naive", "wape_naive", "wape_snaive", "skill", "obs_wape", "smape_pct"} <= set(cols)

@@ -87,3 +87,4 @@ def test_evaluate_forecast_baselines_match_harness(panel, pooled):
         assert m["wape_naive"] == pytest.approx(p["wape"])
         assert m["wape_snaive"] == pytest.approx(s["wape"])
         assert m["r2_snaive"] == pytest.approx(s["r2"])
+        assert m["pos_medae_log_snaive"] == pytest.approx(pooled.loc[("pos", "seasonal_naive", kpi, 1), "medae_log"])

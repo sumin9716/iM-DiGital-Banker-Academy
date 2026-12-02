@@ -22,14 +22,14 @@ BLOCK_KEYS = (
     # 원 척도
     "wape", "wape_naive", "sum_ratio", "sum_ratio_naive", "smape_pct", "zero_frac",
 )
-SEASONAL_KEYS = ("r2_snaive", "wape_snaive", "sum_ratio_snaive")
+SEASONAL_KEYS = ("r2_snaive", "medae_log_snaive", "wape_snaive", "sum_ratio_snaive")
 SUBSETS = ("all", "obs", "pos")
 
 # 보고서 표의 대표 열(evaluate_models 출력의 앞쪽 열 순서). 로그 MSE skill은 0↔양수 전이 행이 좌우하므로 넣지 않는다.
 REPRESENTATIVE_COLS = (
     "n", "r2", "r2_naive", "r2_snaive",
     "wape", "wape_naive", "wape_snaive", "sum_ratio", "sum_ratio_naive", "sum_ratio_snaive",
-    "pos_n", "pos_medae_log", "pos_medae_log_naive", "pos_win_rate",
+    "pos_n", "pos_medae_log", "pos_medae_log_naive", "pos_medae_log_snaive", "pos_win_rate",
     "obs_n", "obs_r2", "obs_r2_naive", "obs_wape", "obs_wape_naive",
 )
 
@@ -143,6 +143,7 @@ def forecast_metric_block(
     if s is not None:
         s_r = inv(s)
         out["r2_snaive"] = r2(y, s)
+        out["medae_log_snaive"] = median_abs_error(y, s)
         out["wape_snaive"] = wape(y_r, s_r)
         out["sum_ratio_snaive"] = sum_ratio(y_r, s_r)
     return out

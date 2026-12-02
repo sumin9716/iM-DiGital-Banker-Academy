@@ -88,6 +88,9 @@ def test_block_seasonal_keys_only_when_given(log_rows):
     assert "wape_snaive" not in forecast_metric_block(y, cur, cur, np.expm1)
     b = forecast_metric_block(y, cur, cur, np.expm1, y_seasonal=y)
     assert b["wape_snaive"] == 0.0 and b["r2_snaive"] == 1.0 and b["sum_ratio_snaive"] == pytest.approx(1.0)
+    # 세그먼트 상대오차도 계절 나이브와 함께 본다
+    assert b["medae_log_snaive"] == 0.0
+    assert b["medae_log_naive"] == pytest.approx(np.median(np.abs(y - cur)))
 
 
 def test_block_mask_and_empty():
