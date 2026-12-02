@@ -16,7 +16,7 @@ import pandas as pd
 from imradar.config import RadarConfig
 from imradar.data.panel_store import BasePanel, load_base_panel, panel_meta_path, read_panel_meta, save_feature_panel
 from imradar.features.version import model_feature_version
-from imradar.pipelines.actions import enrich_with_similarity, next_month_preds, recommend_enhanced, recommend_rule_actions
+from imradar.pipelines.actions import next_month_preds, recommend_actions
 from imradar.pipelines.alerting import (
     attach_drivers,
     build_drivers,
@@ -213,21 +213,15 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
     if not drivers.empty:
         print(f"Saved drivers: {manifest.write_csv(drivers, 'watchlist_drivers.csv')}")
 
-    # 액션 추천
+    # 액션 추천: 세그먼트별 목록(actions_enhanced.csv)과 전역 목록(actions_top.csv)은 같은 엔진 출력
     actions = pd.DataFrame()
     enhanced = None
     if not fc.empty:
-        preds = next_month_preds(fc, last_month)
-        actions = recommend_rule_actions(panel_fe, preds, alerts, last_month)
+        rec = recommend_actions(panel_fe, next_month_preds(fc, last_month), alerts, last_month, cfg)
+        actions, enhanced = rec.top, rec.all
         print(f"Saved actions: {manifest.write_csv(actions, 'actions_top.csv')}")
-        print("  └─ Generating enhanced actions with diverse action types...")
-        with manifest.soft("actions.enhanced"):
-            enhanced = recommend_enhanced(panel_fe, preds, alerts, last_month, cfg)
-            print(f"     Saved enhanced actions: {manifest.write_csv(enhanced, 'actions_enhanced.csv')}")
-        with manifest.soft("actions.similarity"):
-            enriched, similarity = enrich_with_similarity(actions, panel_fe)
-            print(f"Saved enriched actions: {manifest.write_csv(enriched, 'actions_with_similarity.csv')}")
-            print(f"Saved similarity report: {manifest.write_csv(similarity, 'segment_similarity_report.csv')}")
+        print(f"Saved segment actions: {manifest.write_csv(enhanced, 'actions_enhanced.csv')}")
+        manifest.note(rec.summary())
 
     # FX 레짐(외부 일별 환율 파일, 없으면 패널 월별 환율. 패널 마지막 달까지로 자름)과 FX 세그먼트 점수
     fx = None

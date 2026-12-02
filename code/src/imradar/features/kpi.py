@@ -113,6 +113,26 @@ def format_util_rate(value) -> str:
     return "100% 초과" if v > 1.0 else f"{v:.0%}"
 
 
+def format_amount(value, signed: bool = False) -> str:
+    """백만원 금액 표시: 조원·억원(소수 1자리), 백만원·만원(정수). 결측은 '-'. signed면 양수에 '+'."""
+    v = safe_float(value, default=np.nan)
+    if np.isnan(v):
+        return "-"
+    a = abs(v)
+    if a >= 999_950:  # 반올림하면 1.0조원
+        text = f"{a / 1_000_000:,.1f}조원"
+    elif a >= 99.95:
+        text = f"{a / 100:,.1f}억원"
+    elif a >= 0.995:
+        text = f"{a:,.0f}백만원"
+    elif a >= 0.005:
+        text = f"{a * 100:,.0f}만원"
+    else:
+        return "0원"
+    sign = "-" if v < 0 else ("+" if signed else "")
+    return sign + text
+
+
 def inverse_target_transform(kpi: str, y: np.ndarray) -> np.ndarray:
     """TARGET_COLS 스케일의 예측값을 원래 KPI 금액 단위로 되돌린다."""
     if kpi == "순유입":
