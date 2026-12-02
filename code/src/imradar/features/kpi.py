@@ -75,6 +75,8 @@ def compute_kpis(panel: pd.DataFrame, cfg: RadarConfig) -> pd.DataFrame:
     if loan_total is not None and limit_sum is not None:
         df["한도소진율"] = np.where(limit_sum > 0, loan_total / limit_sum, 0.0)
 
+    # 디지털비중 = 디지털(인터넷+스마트+폰) / (창구 + ATM + 자동이체 + 디지털)
+    # 자동이체비중 = 자동이체 / (같은 네 채널 합). 채널 거래가 모두 0이면 0.
     digital = df.get("디지털거래금액")
     if digital is not None:
         total_channel = (

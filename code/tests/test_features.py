@@ -17,6 +17,23 @@ def test_compute_kpis_builds_totals_and_signed_net_flow(kpi_panel, cfg):
     np.testing.assert_allclose(out["slog1p_순유입"], [-np.log1p(50.0), np.log1p(4.0)])
 
 
+def test_channel_shares_are_shares_of_four_channel_total(cfg):
+    # 디지털비중 = 디지털/(창구+ATM+자동이체+디지털), 자동이체비중 = 자동이체/(같은 합). 디지털은 인터넷+스마트+폰
+    panel = pd.DataFrame({
+        "창구거래금액__sum": [10.0, 0.0],
+        "ATM거래금액__sum": [20.0, 0.0],
+        "자동이체금액__sum": [30.0, 0.0],
+        "인터넷뱅킹거래금액__sum": [15.0, 0.0],
+        "스마트뱅킹거래금액__sum": [20.0, 0.0],
+        "폰뱅킹거래금액__sum": [5.0, 0.0],
+    })
+    out = compute_kpis(panel, cfg)
+    assert out["디지털거래금액"].tolist() == [40.0, 0.0]
+    np.testing.assert_allclose(out["디지털비중"], [40.0 / 100.0, 0.0])
+    np.testing.assert_allclose(out["자동이체비중"], [30.0 / 100.0, 0.0])
+    # 채널 거래가 모두 0이면 두 비중은 0으로 둔다(관측 여부는 is_observed로 구분)
+
+
 def test_target_cols_exist_after_compute_kpis(kpi_panel, cfg):
     out = compute_kpis(kpi_panel, cfg)
     for kpi in ("예금총잔액", "대출총잔액", "순유입"):
