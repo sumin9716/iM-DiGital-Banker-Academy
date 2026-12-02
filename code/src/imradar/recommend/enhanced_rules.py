@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
-from imradar.features.kpi import format_util_rate
+from imradar.features.kpi import UTIL_RATE_CAVEAT, format_util_rate
 from imradar.utils import safe_float
 
 
@@ -355,7 +355,7 @@ def generate_enhanced_actions(
             month=month,
             action_type="LIQUIDITY_STRESS",
             title="🚨 유동성 점검 필요",
-            rationale=f"한도소진율 {format_util_rate(util_rate)} + 순유출 {net_eok:,.1f}억원 → 긴급 한도 리프레시/운영자금 지원 검토",
+            rationale=f"한도소진율 {format_util_rate(util_rate)}({UTIL_RATE_CAVEAT}) + 순유출 {net_eok:,.1f}억원 → 긴급 한도 리프레시/운영자금 지원 검토",
             cause_summary=f"한도소진율 {format_util_rate(util_rate)} | 순유출 {net_eok:,.1f}억원",
             score=score,
             urgency="CRITICAL" if util_rate >= cfg.liquidity_critical_util_threshold else "HIGH",

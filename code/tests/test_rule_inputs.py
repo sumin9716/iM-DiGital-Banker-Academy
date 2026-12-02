@@ -68,3 +68,13 @@ def test_enhanced_liquidity_thresholds_come_from_config():
     (a,) = _liquidity(generate_enhanced_actions(
         _row(한도소진율=0.85, 순유입=-1e6), {}, top_k=20, cfg=RadarConfig(liquidity_critical_util_threshold=0.9)))
     assert a.urgency == "HIGH"
+
+
+def test_liquidity_stress_rationale_flags_unconfirmed_util_definition():
+    # 한도소진율 정의를 확인하기 전까지 유동성 액션 근거의 값 옆에 확인 중임을 표기한다(요약 화면은 80자에서 자른다)
+    from imradar.features.kpi import UTIL_RATE_CAVEAT
+
+    row = _row(한도소진율=3.0, 순유입=-5e8)
+    for actions in (generate_actions_for_row(row, {}, top_k=20), generate_enhanced_actions(row, {}, top_k=20)):
+        (a,) = _liquidity(actions)
+        assert f"한도소진율 100% 초과({UTIL_RATE_CAVEAT})" in a.rationale[:80]

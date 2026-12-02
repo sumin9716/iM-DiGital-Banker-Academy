@@ -101,6 +101,10 @@ def compute_kpis(panel: pd.DataFrame, cfg: RadarConfig) -> pd.DataFrame:
     return df
 
 
+# 한도소진율 정의를 확인하기 전까지 이 지표로 낸 액션 근거에서 값 옆에 붙이는 표기(요약 화면의 80자 자르기에도 남도록)
+UTIL_RATE_CAVEAT = "정의 확인 중"
+
+
 def format_util_rate(value) -> str:
     """한도소진율 표시용 문자열. 1을 넘으면 '100% 초과', 결측은 '-'."""
     v = safe_float(value, default=np.nan)
