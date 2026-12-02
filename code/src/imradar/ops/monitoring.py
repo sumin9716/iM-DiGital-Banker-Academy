@@ -126,9 +126,9 @@ class MonitoringConfig:
 
 
 def summarize_drift(report: pd.DataFrame, cfg: Optional[MonitoringConfig] = None) -> Dict[str, float]:
+    """PSI 요약. status 열이 있으면 ok 행만 센다. warn_count는 치명을 포함한 누적, warn_only_count는 경고만."""
     if cfg is None:
         cfg = MonitoringConfig()
-    """PSI 요약. status 열이 있으면 ok 행만 센다. warn_count는 치명을 포함한 누적, warn_only_count는 경고만."""
     status = report["status"] if "status" in report.columns else pd.Series("ok", index=report.index)
     ok = report[status == "ok"]
     warn_cnt = int((ok["psi"] >= cfg.psi_warn).sum())

@@ -14,7 +14,7 @@ _SEVERITY_ICONS = {"긴급": "🚨", "주의": "⚠️", "참고": "💡"}
 
 
 def severity_level(raw: object) -> str:
-    """score_residual_alerts의 심각도 등급(CRITICAL/HIGH/MEDIUM/LOW)을 화면 표시 단계로 바꾼다.
+    """경보 심각도 등급(residual_alerts.score_alerts의 CRITICAL/HIGH/MEDIUM/LOW)을 화면 표시 단계로 바꾼다.
 
     MEDIUM, LOW와 알 수 없는 값은 모두 '참고'로 표시한다.
     """
