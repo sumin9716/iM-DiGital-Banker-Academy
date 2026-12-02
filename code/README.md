@@ -117,7 +117,6 @@ src/imradar/
 │   ├── residual_alerts.py  # 잔차 경보, 워치리스트
 │   ├── hierarchical.py     # 계층 예측 조정
 │   ├── fx_regime.py        # 환율 국면, FX 기회·리스크 점수
-│   ├── risk_radar.py       # z-score 기반 리스크 점수
 │   └── backtest.py         # 롤링 백테스트 유틸
 ├── explain/lgbm_contrib.py # 피처 기여도와 설명 문장
 ├── recommend/              # 규칙 기반 액션(rules, enhanced_rules), 원인 요약, 유사 세그먼트

@@ -7,7 +7,6 @@ iM Radar 모델 모듈
 - forecast_transformer: TFT/LSTM 기반 딥러닝 예측 (PyTorch 필요)
 - residual_alerts: 잔차 기반 이상 경보
 - fx_regime: 환율 레짐 탐지
-- risk_radar: 리스크 레이더 통합
 """
 
 from imradar.models.forecast_lgbm import (
@@ -21,15 +20,10 @@ from imradar.models.residual_alerts import (
     Alert,
 )
 
-from imradar.models.risk_radar import (
-    run_risk_radar,
-)
-
 __all__ = [
     "train_lgbm_forecast",
     "predict_with_model",
     "ForecastModel",
     "score_residual_alerts",
     "Alert",
-    "run_risk_radar",
 ]
