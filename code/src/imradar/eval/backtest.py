@@ -8,7 +8,7 @@
 - 기준선(지속성·계절 나이브)도 같은 후보로 넣어 KPI × horizon별 선택에서 뽑힐 수 있다.
 
 forecast_table은 원점월별 예측 테이블(경보·추천 백테스트도 이 표를 쓴다), score_table은 창별·통합 지표,
-select_models는 '통합 지표가 최선 기준선보다 낮고 창 과반에서 이길 때만 학습 모델 채택' 규칙을 적용한다.
+select_models는 '통합 지표가 가장 낮은 학습 모델이 최선 기준선보다 통합 지표가 낮고 창 과반에서 이길 때만 채택' 규칙을 적용한다.
 """
 
 from __future__ import annotations
@@ -47,6 +47,8 @@ DEFAULT_WINDOW = 3
 DEFAULT_BASELINES = tuple(BASELINES)
 WINDOW_KEYS = ("model", "kpi", "horizon", "train_end")
 POOLED_KEYS = ("model", "kpi", "horizon")
+# 레지스트리 기준선 타입 → 평가 행에서 그 예측을 담은 열
+BASELINE_COLUMNS = {"naive": "y_now", "seasonal_naive": "y_snaive"}
 # 요약 JSON에 남기는 지표
 SUMMARY_KEYS = ("n", "r2", "skill", "wape", "wape_naive", "sum_ratio", "medae_log", "medae_log_naive", "win_rate")
 
@@ -87,6 +89,7 @@ class FunctionForecaster:
 
 class RegistryForecaster:
     """학습이 끝난 모델((kpi, h) → {'type', 'model'} 또는 ForecastModel)을 후보로 쓴다. fit은 하지 않는다.
+    기준선 항목(type naive·seasonal_naive)은 평가 행의 y_now·y_snaive를 낸다.
 
     trained_through: 모델 학습 행의 마지막 원점월. 주면 학습 라벨(trained_through + h)이 평가 첫 원점월보다
     뒤인 창에서 멈춘다(표본 내 평가 방지). 모르면 None이고, 그때는 호출자가 학습 구간을 확인한다.
@@ -103,6 +106,8 @@ class RegistryForecaster:
         self.panel_version = panel_version
         for (kpi, h), entry in registry.items():
             model = entry["model"] if isinstance(entry, dict) else entry
+            if model is None:  # 기준선 항목(naive, seasonal_naive)
+                continue
             check_model_feature_version(model, panel_version, label=f"{name} {kpi} h={h}")
 
     def fit(self, train: pd.DataFrame, task: Task) -> "RegistryForecaster":
@@ -116,6 +121,8 @@ class RegistryForecaster:
             raise KeyError(f"{self.name}: ({task.kpi}, h={task.horizon}) 모델이 없습니다")
         if not isinstance(entry, dict):
             entry = {"type": "lgbm", "model": entry}
+        if entry["type"] in BASELINE_COLUMNS:
+            return frame[BASELINE_COLUMNS[entry["type"]]].to_numpy(dtype="float64")
         if self.trained_through is not None and len(frame):
             label_max = self.trained_through + pd.DateOffset(months=task.horizon)
             first = frame["month"].min()
@@ -213,6 +220,8 @@ def forecast_table(
                         "train_label_max": train["label_month"].max() if len(train) else pd.NaT,
                         "n_eval": len(test),
                         "eval_month_min": test[time_col].min(), "eval_month_max": test[time_col].max(),
+                        # 후보가 남기는 학습 정보(예: 고른 트리 수)
+                        **dict(getattr(c, "fit_info", None) or {}),
                     })
     if not parts:
         return pd.DataFrame(columns=list(TABLE_COLS))
@@ -258,8 +267,9 @@ def select_models(
 ) -> pd.DataFrame:
     """KPI × horizon별 후보 비교와 선택(지표는 낮을수록 좋음).
 
-    기준(ref_model)은 통합 지표가 가장 낮은 기준선이다. 학습 모델은 통합 지표가 기준보다 낮고, 공통 창의
-    과반에서 기준보다 낮을 때만 eligible이다. chosen은 eligible 중 통합 지표가 가장 낮은 모델, 없으면 기준이다.
+    기준(ref_model)은 통합 지표가 가장 낮은 기준선이다. 학습 모델 중 통합 지표가 가장 낮은 하나(best_learned)만
+    심사하며, 그 통합 지표가 기준보다 낮고 공통 창의 과반에서 기준보다 낮으면 eligible·chosen이다.
+    아니면 기준을 고른다(둘째 학습 모델로 내려가지 않는다).
     """
     w = windows[windows["subset"] == subset]
     p = pooled[pooled["subset"] == subset]
@@ -271,17 +281,21 @@ def select_models(
         ref = base.loc[base[metric].idxmin()]
         ww = w[(w["kpi"] == kpi) & (w["horizon"] == h)]
         ref_w = ww[ww["model"] == ref["model"]].set_index("train_end")[metric]
+        learned = g[~g["model"].isin(baselines)].dropna(subset=[metric])
+        best_learned = learned.loc[learned[metric].idxmin(), "model"] if len(learned) else None
         rows = []
         for _, r in g.iterrows():
             mw = ww[ww["model"] == r["model"]].set_index("train_end")[metric]
             common = mw.index.intersection(ref_w.index)
             won = int((mw.loc[common] < ref_w.loc[common]).sum())
             is_base = r["model"] in baselines
-            eligible = (not is_base) and bool(r[metric] < ref[metric]) and won > len(common) / 2
+            is_best = r["model"] == best_learned
+            eligible = is_best and bool(r[metric] < ref[metric]) and won > len(common) / 2
             rows.append({
                 "kpi": kpi, "horizon": h, "model": r["model"], "is_baseline": is_base,
                 f"pooled_{metric}": r[metric], "ref_model": ref["model"], f"ref_{metric}": ref[metric],
-                "windows_won": won, "n_windows": len(common), "eligible": eligible, "chosen": False,
+                "windows_won": won, "n_windows": len(common), "best_learned": is_best, "eligible": eligible,
+                "chosen": False,
             })
         elig = [x for x in rows if x["eligible"]]
         pick = min(elig, key=lambda x: x[f"pooled_{metric}"])["model"] if elig else ref["model"]

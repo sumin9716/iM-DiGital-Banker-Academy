@@ -4,11 +4,10 @@
 개선 영역:
 1. Horizon 3개월 성능 개선 (R²=77~87% → 90%+ 목표)
 2. XAI (SHAP 기반 Feature 기여도 시각화)
-3. Confidence Interval (90% CI 예측 불확실성)
-4. 세그먼트 클러스터링 (K-Means/DBSCAN)
-5. 액션 ROI 추정 (예상 효과 금액)
-6. 다중 시나리오 분석 (Best/Base/Worst Case)
-7. 외부 데이터 확장 (ESI, KASI 등 추가 통합)
+3. 세그먼트 클러스터링 (K-Means/DBSCAN)
+4. 액션 ROI 추정 (예상 효과 금액)
+5. 다중 시나리오 분석 (Best/Base/Worst Case)
+6. 외부 데이터 확장 (ESI, KASI 등 추가 통합)
 
 Author: iM ONEderful Team
 Date: 2026-01-14
@@ -17,7 +16,7 @@ Date: 2026-01-14
 import argparse
 import warnings
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional
 from dataclasses import dataclass
 import json
 
@@ -172,73 +171,7 @@ class XAIExplainer:
         return contributions[:top_k]
 
 
-# 3. Confidence Interval (예측 불확실성)
-
-class ConfidenceIntervalEstimator:
-    """예측 불확실성 구간 추정"""
-
-    def __init__(self, model, residual_std: float = 0.0):
-        self.model = model
-        self.residual_std = residual_std
-        self.quantile_models = {}
-
-    def fit_quantile_regression(self, X_train: pd.DataFrame, y_train: np.ndarray,
-                                 quantiles: Sequence[float] = (0.05, 0.5, 0.95)):
-        """Quantile Regression 기반 CI"""
-        try:
-            import lightgbm as lgb
-
-            for q in quantiles:
-                model = lgb.LGBMRegressor(
-                    objective='quantile',
-                    alpha=q,
-                    n_estimators=100,
-                    learning_rate=0.1,
-                    num_leaves=31,
-                    random_state=42,
-                    verbosity=-1,
-                    n_jobs=-1
-                )
-                model.fit(X_train, y_train)
-                self.quantile_models[q] = model
-
-        except Exception as e:
-            print(f"[경고] Quantile Regression 실패: {e}")
-
-    def predict_with_ci(self, X: pd.DataFrame, ci_level: float = 0.90) -> pd.DataFrame:
-        """CI 포함 예측"""
-        alpha = (1 - ci_level) / 2
-
-        if self.quantile_models:
-            # Quantile Regression 기반
-            lower = self.quantile_models.get(alpha, None)
-            upper = self.quantile_models.get(1 - alpha, None)
-            point = self.quantile_models.get(0.5, None)
-
-            results = pd.DataFrame({
-                'predicted': point.predict(X) if point else self.model.predict(X),
-                'ci_lower': lower.predict(X) if lower else np.nan,
-                'ci_upper': upper.predict(X) if upper else np.nan,
-            })
-        else:
-            # 잔차 기반 정규분포 가정
-            from scipy import stats
-            z = stats.norm.ppf(1 - alpha)
-
-            pred = self.model.predict(X)
-            results = pd.DataFrame({
-                'predicted': pred,
-                'ci_lower': pred - z * self.residual_std,
-                'ci_upper': pred + z * self.residual_std,
-            })
-
-        results['ci_width'] = results['ci_upper'] - results['ci_lower']
-        results['ci_level'] = ci_level
-
-        return results
-
-
-# 4. 세그먼트 클러스터링
+# 3. 세그먼트 클러스터링
 
 @dataclass
 class ClusterResult:
@@ -358,7 +291,7 @@ class SegmentClusterer:
         return results
 
 
-# 5. 액션 ROI 추정
+# 4. 액션 ROI 추정
 
 class ActionROIEstimator:
     """액션 예상 효과 금액 추정"""
@@ -452,7 +385,7 @@ class ActionROIEstimator:
         return actions
 
 
-# 6. 다중 시나리오 분석
+# 5. 다중 시나리오 분석
 
 @dataclass
 class ScenarioResult:
@@ -559,7 +492,7 @@ class ScenarioAnalyzer:
         return pd.DataFrame(records)
 
 
-# 7. 외부 데이터 확장
+# 6. 외부 데이터 확장
 
 class ExternalDataIntegrator:
     """외부 데이터 확장 통합"""
@@ -659,7 +592,7 @@ def main():
     print("=" * 70)
 
     # 1. 데이터 로드
-    print("\n[1/8] 데이터 로드...")
+    print("\n[1/7] 데이터 로드...")
 
     panel_path = data_dir / "segment_panel.parquet"
     if panel_path.exists():
@@ -675,7 +608,7 @@ def main():
     print(f"  패널 로드: {len(panel):,} rows, {len(panel.columns)} columns")
 
     # 2. Horizon 3개월 성능 개선
-    print("\n[2/8] Horizon 3개월 성능 개선...")
+    print("\n[2/7] Horizon 3개월 성능 개선...")
 
     optimizer = HorizonOptimizer(panel)
     enhanced_panel = optimizer.create_enhanced_features()
@@ -685,7 +618,7 @@ def main():
     print(f"  최적화 파라미터: learning_rate={enhanced_params['learning_rate']}, num_leaves={enhanced_params['num_leaves']}")
 
     # 3. XAI - SHAP 시각화
-    print("\n[3/8] XAI SHAP 시각화 준비...")
+    print("\n[3/7] XAI SHAP 시각화 준비...")
 
     feature_names = [c for c in enhanced_panel.columns if c.startswith('log1p_') or c.startswith('slog1p_')]
 
@@ -701,23 +634,8 @@ def main():
 
     print(f"  XAI 준비 완료: {len(feature_names)} features 대상")
 
-    # 4. Confidence Interval
-    print("\n[4/8] Confidence Interval 설정...")
-
-    ci_config = {
-        'ci_level': 0.90,
-        'method': 'quantile_regression',
-        'fallback': 'residual_based',
-        'quantiles': [0.05, 0.5, 0.95],
-    }
-
-    with open(output_dir / "ci_config.json", 'w', encoding='utf-8') as f:
-        json.dump(ci_config, f, indent=2)
-
-    print(f"  CI 설정: {ci_config['ci_level']*100}% level, {ci_config['method']}")
-
-    # 5. 세그먼트 클러스터링
-    print("\n[5/8] 세그먼트 클러스터링...")
+    # 4. 세그먼트 클러스터링
+    print("\n[4/7] 세그먼트 클러스터링...")
 
     clusterer = SegmentClusterer(n_clusters=5)
     segment_features = clusterer.prepare_segment_features(enhanced_panel)
@@ -740,8 +658,8 @@ def main():
     else:
         print(f"  [경고] 세그먼트 수 부족: {len(segment_features)}")
 
-    # 6. 액션 ROI 추정
-    print("\n[6/8] 액션 ROI 추정...")
+    # 5. 액션 ROI 추정
+    print("\n[5/7] 액션 ROI 추정...")
 
     actions_path = data_dir / "actions_enhanced.csv"
     if actions_path.exists():
@@ -758,8 +676,8 @@ def main():
     else:
         print("  [경고] actions_enhanced.csv 없음")
 
-    # 7. 다중 시나리오 분석
-    print("\n[7/8] 다중 시나리오 분석...")
+    # 6. 다중 시나리오 분석
+    print("\n[6/7] 다중 시나리오 분석...")
 
     # 시나리오 템플릿 생성
     scenarios_template = {
@@ -803,8 +721,8 @@ def main():
 
     print("  시나리오 템플릿 생성: Best/Base/Worst")
 
-    # 8. 외부 데이터 확장
-    print("\n[8/8] 외부 데이터 확장...")
+    # 7. 외부 데이터 확장
+    print("\n[7/7] 외부 데이터 확장...")
 
     if external_dir.exists():
         integrator = ExternalDataIntegrator(external_dir)

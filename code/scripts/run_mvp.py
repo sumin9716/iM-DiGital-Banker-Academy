@@ -32,30 +32,24 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Directory to load models from with --skip_train (default: <out_dir>/models)",
     )
+    parser.add_argument(
+        "--model_selection",
+        default=None,
+        help="Model selection file (model_registry.json from scripts/backtest_models.py). "
+        "Default: <out_dir>/models when training, <model_dir> with --skip_train",
+    )
     parser.add_argument("--external_dir", default=None, help="Path to external data directory (optional)")
-    parser.add_argument("--train_end", default=None, help="Train end month (YYYYMM), e.g., 202411. If not set, use all.")
-    parser.add_argument("--test_start", default="202401", help="Backtest start month (YYYYMM)")
-    parser.add_argument("--test_end", default="202412", help="Backtest end month (YYYYMM)")
+    parser.add_argument(
+        "--train_end",
+        default=None,
+        help="Last origin month (YYYYMM) of the evaluation models (models/eval). Default: month before --test_start. "
+        "Production models (models/prod) always use every labelled row.",
+    )
+    parser.add_argument("--test_start", default="202401", help="First origin month (YYYYMM) of the holdout metrics")
+    parser.add_argument("--test_end", default="202412", help="Last origin month (YYYYMM) of the holdout metrics")
     parser.add_argument("--topn_watchlist", type=int, default=50, help="Top-N watchlist size")
     parser.add_argument("--use_external", action="store_true", help="Use external macro data")
     parser.add_argument("--skip_train", action="store_true", help="Skip training and load saved models")
-    parser.add_argument(
-        "--model_strategy",
-        choices=["lgbm", "ensemble", "auto"],
-        default="lgbm",
-        help="Forecast model strategy (default: lgbm)",
-    )
-    parser.add_argument(
-        "--model_selection_csv",
-        default=os.path.join(REPO_ROOT, "outputs", "model_evaluation.csv"),
-        help="CSV with per-KPI best model selection (used when --model_strategy=auto)",
-    )
-    parser.add_argument("--ensemble_tune", action="store_true", help="Enable Optuna tuning for ensemble")
-    parser.add_argument("--ensemble_trials", type=int, default=30, help="Optuna trials for ensemble")
-    parser.add_argument("--ensemble_timeout", type=int, default=300, help="Optuna timeout (sec) for ensemble")
-    parser.add_argument("--ensemble_fs", action="store_true", help="Enable feature selection for ensemble")
-    parser.add_argument("--ml_diff_threshold", type=float, default=0.01, help="R2 diff threshold for ML tie")
-    parser.add_argument("--prefer_dl_when_close", action="store_true", help="Use DL when ML models are close")
     parser.add_argument(
         "--strict",
         action="store_true",

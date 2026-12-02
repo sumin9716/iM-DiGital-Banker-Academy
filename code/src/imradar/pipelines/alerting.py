@@ -11,9 +11,9 @@ from typing import Dict, Iterable, List, Optional
 import pandas as pd
 
 from imradar.explain.lgbm_contrib import driver_sentence, local_feature_contrib
-from imradar.features.kpi import inverse_target_transform
 from imradar.models.residual_alerts import build_watchlist, score_residual_alerts
-from imradar.pipelines.forecasting import ModelRegistry, as_lgbm_forecast, predict_model
+from imradar.pipelines import forecasting
+from imradar.pipelines.forecasting import ModelRegistry, as_lgbm_forecast
 from imradar.utils import month_add
 
 ALERT_KPIS = ("예금총잔액", "대출총잔액", "카드총사용", "디지털거래금액")
@@ -28,20 +28,11 @@ def predict_for_month(
     month: pd.Timestamp,
     horizon: int = 1,
 ) -> Optional[pd.DataFrame]:
-    """month - horizon 행에 (kpi, horizon) 모델을 적용한 원 단위 예측. 모델이 없으면 None.
+    """month - horizon 행에 (kpi, horizon) 항목을 적용한 원 단위 예측(forecasting.predict_for_month). 없으면 None.
 
     반환 열: segment_id, month(=예측 대상 월), pred_{kpi}
     """
-    model_entry = registry.get((kpi, horizon))
-    if model_entry is None:
-        return None
-    base_rows = panel_fe[panel_fe["month"] == month_add(month, -horizon)]
-    y_hat = predict_model(model_entry, base_rows)
-    return pd.DataFrame({
-        "segment_id": base_rows["segment_id"].values,
-        "month": month,
-        f"pred_{kpi}": inverse_target_transform(kpi, y_hat),
-    })
+    return forecasting.predict_for_month(panel_fe, registry, kpi, month, horizon)
 
 
 def score_alerts_for_month(

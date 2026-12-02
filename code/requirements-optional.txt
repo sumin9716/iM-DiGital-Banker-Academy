@@ -4,12 +4,12 @@
 # SHAP TreeExplainer (lgbm_contrib.compute_shap_values, advanced_features.py). 없으면 LightGBM pred_contrib를 쓴다.
 shap>=0.44
 
-# 앙상블 모델 (forecast_ensemble.py, --model_strategy ensemble/auto, advanced_model_improvements.py)
+# 미검증 실험 code/experiments/ (advanced_model_improvements.py)
 xgboost>=2.0
 catboost>=1.2
 optuna>=3.5
 
-# 딥러닝 모델 (deep_learning_models.py, transformer_tuning.py, forecast_transformer.py)
+# 미검증 실험 code/experiments/ (deep_learning_models.py, transformer_tuning.py, forecast_transformer.py)
 torch>=2.0
 pytorch-forecasting>=1.0
 lightning>=2.0

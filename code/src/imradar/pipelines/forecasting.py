@@ -1,13 +1,23 @@
-"""학습·예측 단계: 모델 학습 또는 로드, 다음 1~3개월 예측.
+"""학습·예측 단계: 모델 선택표대로 모델을 학습 또는 로드하고, 다음 1~3개월을 예측한다.
 
-모델 레지스트리는 {(KPI 이름, horizon): {"type": "lgbm" | "ensemble", "model": 모델 객체}}이다.
-predict_model은 학습 대상 척도(log1p/signed log1p)의 예측을 돌려주며, 경보 백테스트도 이 함수를 쓴다.
+모델 레지스트리는 {(KPI 이름, horizon): 항목}이고 항목은 {"type", "model", "kpi", "target_col", "horizon", "candidate"}다.
+- type "lgbm": model은 ForecastModel(학습 대상 모드 level_log·delta_log·delta_raw_l1)
+- type "naive"(지속성 y(t+h)=y(t)), "seasonal_naive"(y(t+h-12), 없으면 지속성): 학습 없음, model은 None
+어떤 타입을 쓸지는 롤링 원점 백테스트로 만든 선택표(model_registry.json, models.selection)가 정한다.
+
+모델은 세 벌이다(TrainResult).
+- eval: 학습 <= train_end(기본 test_start 직전 달). 홀드아웃 지표(forecast_metrics.csv)와 evaluate_models용.
+- asof: 경보 대상 월 M의 1개월 예측이 표본 외가 되도록 라벨 <= M-1(원점월 <= M-2)로 학습. h=1, 학습 모델 KPI만.
+- prod: 라벨이 있는 모든 행으로 학습. 다음 1~3개월 예측(predict_next)용.
+pkl은 <models>/eval/, <models>/asof/, <models>/prod/ 아래 lgbm_{KPI}_h{h}.pkl. 기준선 타입은 pkl 없이 선택표 항목만 쓴다.
+predict_model은 학습 대상 척도(log1p/signed log1p) 예측을 돌려준다.
 """
 
 from __future__ import annotations
 
 import os
 import pickle
+import shutil
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -15,91 +25,183 @@ import numpy as np
 import pandas as pd
 
 from imradar.config import RadarConfig
-from imradar.features.kpi import inverse_target_transform
-from imradar.features.lags import add_lag_features
+from imradar.eval.frames import evaluate_predictions, shift_months
+from imradar.features.eligibility import restrict_to_observed
+from imradar.features.kpi import inverse_target_col
 from imradar.features.version import FEATURE_VERSION, check_model_feature_cols, check_model_feature_version
-from imradar.models.forecast_ensemble import (
-    ENSEMBLE_DEPS_AVAILABLE,
-    evaluate_ensemble,
-    predict_ensemble,
-    train_ensemble_forecast,
-)
-from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast, predict_with_model, train_lgbm_forecast
-from imradar.models.hierarchical import reconcile_forecasts
+from imradar.models.forecast_lgbm import ForecastModel, predict_with_model, train_lgbm_forecast
+from imradar.models.selection import MODEL_REGISTRY_NAME, load_model_registry, registry_entry_spec
 from imradar.utils import month_add
 
 ModelEntry = Dict[str, Any]
 ModelRegistry = Dict[Tuple[str, int], ModelEntry]
 
+BASELINE_TYPES = ("naive", "seasonal_naive")
+ROLES = ("eval", "asof", "prod")
+# 다음 달 예측 출력(긴 형식). base_month는 예측 기준월(패널 마지막 달), target_month = base_month + horizon
+FORECAST_COLS = ["segment_id", "base_month", "target_month", "horizon", "kpi", "pred", "model_type"]
+
 
 @dataclass
 class TrainResult:
-    registry: ModelRegistry
+    eval: ModelRegistry
+    asof: ModelRegistry
+    prod: ModelRegistry
     metrics: pd.DataFrame
-    strategy: str
-    ml_r2_map: Dict[Tuple[str, int], Dict[str, float]] = field(default_factory=dict)
+    selection: Dict[Tuple[str, int], Dict[str, Any]] = field(default_factory=dict)
+    selection_path: Optional[str] = None
+    alert_month: Optional[pd.Timestamp] = None  # asof 모델이 표본 외인 경보 대상 월
     loaded: List[str] = field(default_factory=list)
     trained: List[str] = field(default_factory=list)
 
 
-def model_file_name(kpi: str, horizon: int, model_type: str) -> str:
+def model_file_name(kpi: str, horizon: int, model_type: str = "lgbm") -> str:
     return f"{model_type}_{kpi}_h{horizon}.pkl"
 
 
-def predict_model(model_entry: ModelEntry, df: pd.DataFrame) -> np.ndarray:
-    """레지스트리 항목으로 df 각 행의 예측(학습 대상 척도)을 낸다."""
-    if model_entry["type"] == "ensemble":
-        return predict_ensemble(model_entry["model"], df)
-    return predict_with_model(model_entry["model"], df)
+def model_path(models_dir: str, role: str, kpi: str, horizon: int) -> str:
+    """<models_dir>/<role>/lgbm_{kpi}_h{h}.pkl"""
+    if role not in ROLES:
+        raise ValueError(f"role은 {ROLES} 중 하나입니다: {role}")
+    return os.path.join(models_dir, role, model_file_name(kpi, horizon))
+
+
+def baseline_entry(kind: str, kpi: str, target_col: str, horizon: int) -> ModelEntry:
+    if kind not in BASELINE_TYPES:
+        raise ValueError(f"기준선 타입은 {BASELINE_TYPES} 중 하나입니다: {kind}")
+    candidate = "persistence" if kind == "naive" else kind
+    return {"type": kind, "model": None, "kpi": kpi, "target_col": target_col, "horizon": int(horizon),
+            "candidate": candidate}
+
+
+def lgbm_entry(fm: ForecastModel, kpi: str) -> ModelEntry:
+    mode = getattr(fm, "target_mode", "level_log") or "level_log"
+    return {"type": "lgbm", "model": fm, "kpi": kpi, "target_col": fm.kpi, "horizon": int(fm.horizon),
+            "candidate": f"lgbm_{mode}"}
+
+
+def model_label(entry: ModelEntry) -> str:
+    """출력 model_type: naive, seasonal_naive, lgbm_level_log, lgbm_delta_log, lgbm_delta_raw_l1."""
+    if entry["type"] == "lgbm":
+        return f"lgbm_{getattr(entry['model'], 'target_mode', 'level_log') or 'level_log'}"
+    return entry["type"]
+
+
+def _entry_target_col(entry: ModelEntry) -> str:
+    if entry.get("target_col"):
+        return entry["target_col"]
+    if entry.get("model") is not None:
+        return entry["model"].kpi
+    raise KeyError("레지스트리 항목에 target_col이 없습니다")
+
+
+def _seasonal_values(df: pd.DataFrame, target_col: str, horizon: int, panel: pd.DataFrame,
+                     time_col: str = "month", group_col: str = "segment_id") -> np.ndarray:
+    """df 각 행(원점월 t)의 같은 세그먼트 t+h-12월 값(panel에서 찾음). 없으면 t 값(지속성)."""
+    src = pd.DataFrame({
+        group_col: panel[group_col].to_numpy(),
+        "__m": shift_months(panel[time_col], 12 - horizon).to_numpy(),
+        "__v": panel[target_col].to_numpy(dtype="float64"),
+    })
+    left = pd.DataFrame({group_col: df[group_col].to_numpy(), "__m": shift_months(df[time_col], 0).to_numpy()})
+    got = left.merge(src, on=[group_col, "__m"], how="left")["__v"].to_numpy()
+    now = df[target_col].to_numpy(dtype="float64")
+    return np.where(np.isnan(got), now, got)
+
+
+def predict_model(model_entry: ModelEntry, df: pd.DataFrame, panel: Optional[pd.DataFrame] = None) -> np.ndarray:
+    """레지스트리 항목으로 df 각 행(원점월 t)의 t+h 예측(학습 대상 척도)을 낸다.
+
+    seasonal_naive는 t+h-12월 값을 panel에서 찾는다(panel이 없으면 ValueError).
+    """
+    kind = model_entry["type"]
+    if kind == "lgbm":
+        return predict_with_model(model_entry["model"], df)
+    target_col = _entry_target_col(model_entry)
+    if kind == "naive":
+        return df[target_col].to_numpy(dtype="float64")
+    if kind == "seasonal_naive":
+        if panel is None:
+            raise ValueError("seasonal_naive 예측에는 1년 전 값을 찾을 panel이 필요합니다")
+        return _seasonal_values(df, target_col, int(model_entry["horizon"]), panel)
+    raise ValueError(f"알 수 없는 모델 타입: {kind}")
 
 
 def as_lgbm_forecast(model_entry: ModelEntry, kpi: str, horizon: int) -> Optional[ForecastModel]:
-    """피처 기여도 설명용 LightGBM 모델. 앙상블이면 그 안의 LightGBM을 꺼낸다."""
+    """피처 기여도 설명용 LightGBM 모델. 기준선 타입이면 None."""
     if model_entry["type"] == "lgbm":
         return model_entry["model"]
-    if model_entry["type"] != "ensemble":
+    return None
+
+
+def check_out_of_sample(entry: ModelEntry, month, label: str = "") -> None:
+    """학습 모델이 대상 월 month의 라벨을 학습했으면 ValueError. 기준선과 학습 범위를 모르는 옛 모델은 통과."""
+    if entry["type"] != "lgbm":
+        return
+    label_end = getattr(entry["model"], "label_end", None)
+    if label_end is not None and pd.Timestamp(label_end) >= pd.Timestamp(month):
+        raise ValueError(
+            f"{label}: 학습 라벨이 {label_end}까지라 {_month_str(month)} 예측은 표본 외가 아닙니다. "
+            "경보에는 TrainResult.asof를 쓰세요."
+        )
+
+
+def predict_for_month(
+    panel_fe: pd.DataFrame,
+    registry: ModelRegistry,
+    kpi: str,
+    month: pd.Timestamp,
+    horizon: int = 1,
+) -> Optional[pd.DataFrame]:
+    """대상 월 month의 표본 외 예측: month - horizon 행에 (kpi, horizon) 항목을 적용한 원 단위 값. 없으면 None.
+
+    기준선이면 지속성 y(month-h), 계절 나이브 y(month-12). 학습 모델이 month의 라벨을 학습했으면
+    ValueError(check_out_of_sample). 경보에는 TrainResult.asof를 넘긴다.
+    반환 열: segment_id, month(=대상 월), pred_{kpi}
+    """
+    entry = registry.get((kpi, horizon))
+    if entry is None:
         return None
-    em = model_entry["model"]
-    return ForecastModel(
-        kpi=kpi,
-        horizon=horizon,
-        feature_cols=em.feature_cols,
-        categorical_cols=em.categorical_cols,
-        model=em.models["lgbm"],
-        feature_importance=em.feature_importance,
-        cv_scores=None,
-        train_residual_std=em.train_residual_std,
-        feature_version=getattr(em, "feature_version", ForecastModel.feature_version),
-    )
+    check_out_of_sample(entry, month, label=f"{kpi} h={horizon}")
+    base_rows = panel_fe[panel_fe["month"] == month_add(month, -horizon)]
+    y_hat = predict_model(entry, base_rows, panel=panel_fe)
+    return pd.DataFrame({
+        "segment_id": base_rows["segment_id"].values,
+        "month": month,
+        f"pred_{kpi}": inverse_target_col(_entry_target_col(entry), y_hat),
+    })
 
 
-def load_best_model_map(path: Optional[str]) -> Dict[Tuple[str, int], str]:
-    if not path or not os.path.exists(path):
-        return {}
-    try:
-        df = pd.read_csv(path)
-    except Exception:
-        return {}
-    if not {"kpi", "horizon", "model_type", "r2"}.issubset(df.columns):
-        return {}
-    best = df.sort_values("r2", ascending=False).groupby(["kpi", "horizon"]).head(1)
-    return {(row["kpi"], int(row["horizon"])): str(row["model_type"]) for _, row in best.iterrows()}
+def forecasts_for_month(
+    panel_fe: pd.DataFrame,
+    registry: ModelRegistry,
+    month: pd.Timestamp,
+    kpis=None,
+    horizon: int = 1,
+) -> pd.DataFrame:
+    """대상 월 month의 KPI별 표본 외 예측(경보 단계 입력). FORECAST_COLS 긴 형식, base_month = month - horizon.
 
-
-def load_ml_r2_map(path: Optional[str]) -> Dict[Tuple[str, int], Dict[str, float]]:
-    if not path or not os.path.exists(path):
-        return {}
-    try:
-        df = pd.read_csv(path)
-    except Exception:
-        return {}
-    if not {"kpi", "horizon", "model_type", "r2"}.issubset(df.columns):
-        return {}
-    df = df[df["model_type"].isin(["lgbm", "ensemble"])]
-    out: Dict[Tuple[str, int], Dict[str, float]] = {}
-    for _, row in df.iterrows():
-        out.setdefault((row["kpi"], int(row["horizon"])), {})[str(row["model_type"])] = float(row["r2"])
-    return out
+    kpis 기본은 레지스트리의 KPI 전부. 항목이 없는 KPI는 빠진다. 세그먼트는 base_month의 패널 행 전부.
+    """
+    month = pd.Timestamp(month)
+    kpis = list(dict.fromkeys(k for k, h in registry if h == horizon)) if kpis is None else list(kpis)
+    parts = []
+    for kpi in kpis:
+        got = predict_for_month(panel_fe, registry, kpi, month, horizon)
+        if got is None:
+            continue
+        parts.append(pd.DataFrame({
+            "segment_id": got["segment_id"].to_numpy(),
+            "base_month": month_add(month, -horizon),
+            "target_month": month,
+            "horizon": int(horizon),
+            "kpi": kpi,
+            "pred": got[f"pred_{kpi}"].to_numpy(),
+            "model_type": model_label(registry[(kpi, horizon)]),
+        }))
+    if not parts:
+        return pd.DataFrame(columns=FORECAST_COLS)
+    return pd.concat(parts, ignore_index=True)[FORECAST_COLS]
 
 
 def _load_pickle(path: str) -> Any:
@@ -107,227 +209,146 @@ def _load_pickle(path: str) -> Any:
         return pickle.load(f)
 
 
+def _month_str(m) -> Optional[str]:
+    return None if m is None else pd.Timestamp(m).strftime("%Y-%m")
+
+
 def train_models(
     panel_fe: pd.DataFrame,
     model_targets: Dict[str, str],
     cfg: RadarConfig,
     *,
+    selection,
     save_dir: str,
     load_dir: Optional[str] = None,
     skip_train: bool = False,
-    strategy: str = "lgbm",
     train_end: Optional[pd.Timestamp] = None,
     test_start: Optional[pd.Timestamp] = None,
     test_end: Optional[pd.Timestamp] = None,
-    model_selection_csv: Optional[str] = None,
-    ensemble_tune: bool = False,
-    ensemble_trials: int = 30,
-    ensemble_timeout: int = 300,
-    ensemble_fs: bool = False,
+    alert_month: Optional[pd.Timestamp] = None,
     panel_feature_version: str = FEATURE_VERSION,
     on_saved: Optional[Callable[[str], None]] = None,
 ) -> TrainResult:
-    """KPI × horizon마다 모델을 학습해 save_dir에 저장하고 평가한다.
+    """선택표(selection: model_registry.json 경로 또는 load_model_registry 결과)대로 KPI × horizon 모델 세 벌을 만든다.
 
-    skip_train이면 학습하지 않고 load_dir(기본 save_dir)에서 읽는다. LightGBM 모델 파일이 없으면
-    FileNotFoundError, 모델의 피처 버전이 panel_feature_version과 다르거나 모델 피처 열이 panel_fe에 없으면
-    FeatureVersionMismatch를 낸다.
+    학습 모델로 선택된 항목만 학습해 save_dir/{eval,asof,prod}에 저장한다. skip_train이면 load_dir(기본 save_dir)
+    에서 읽는다. eval은 train_end가 있을 때만 만들고 [test_start, test_end] 원점월 지표(metrics)를 낸다.
+    asof는 alert_month(기본 패널 마지막 달) M에 대해 라벨 <= M-1로 학습한 h=1 모델이다.
+    모델 파일이 없으면 FileNotFoundError, 피처 버전·열이 맞지 않으면 FeatureVersionMismatch,
+    읽은 모델의 학습 대상 모드가 선택표와 다르거나 asof 모델이 M의 라벨을 학습했거나 train_end >= test_start면
+    ValueError.
     """
     load_dir = load_dir or save_dir
-    best_model_map: Dict[Tuple[str, int], str] = {}
-    ml_r2_map: Dict[Tuple[str, int], Dict[str, float]] = {}
-    if strategy == "auto":
-        best_model_map = load_best_model_map(model_selection_csv)
-        ml_r2_map = load_ml_r2_map(model_selection_csv)
-        if not best_model_map:
-            print("  [warn] model_selection_csv not found or invalid; falling back to LGBM.")
-            strategy = "lgbm"
-    if strategy in {"ensemble", "auto"} and not ENSEMBLE_DEPS_AVAILABLE:
-        print("  [warn] Ensemble dependencies not available, falling back to LGBM.")
-        strategy = "lgbm"
+    if train_end is not None and test_start is not None and pd.Timestamp(train_end) >= pd.Timestamp(test_start):
+        # 원점월 test_start의 라벨까지 학습하면 홀드아웃 지표(forecast_metrics.csv)가 표본 내 값이 된다
+        raise ValueError(
+            f"평가용 모델 학습 종료({_month_str(train_end)})가 test_start({_month_str(test_start)}) 이후입니다. "
+            "--train_end를 --test_start 이전 달로 주세요."
+        )
+    selection_path = None
+    if not isinstance(selection, dict):
+        selection_path = str(selection)
+        if skip_train and not os.path.exists(selection_path):
+            raise FileNotFoundError(
+                f"--skip_train: 모델 선택표가 없습니다: {selection_path}. 다른 폴더의 모델을 쓰려면 --model_dir를 주세요."
+            )
+        selection = load_model_registry(selection)
+    alert_month = pd.Timestamp(alert_month) if alert_month is not None else panel_fe["month"].max()
+    asof_end = month_add(alert_month, -2)  # 원점월 <= M-2, 라벨 <= M-1
 
-    def _saved(path: str) -> None:
-        if on_saved is not None:
-            on_saved(path)
-
-    def _load(path: str) -> Any:
-        model = _load_pickle(path)
-        check_model_feature_version(model, panel_feature_version, label=os.path.basename(path))
-        check_model_feature_cols(model, panel_fe.columns, label=os.path.basename(path))
-        loaded.append(path)
-        return model
-
-    registry: ModelRegistry = {}
-    metrics_rows = []
     loaded: List[str] = []
     trained: List[str] = []
+    regs: Dict[str, ModelRegistry] = {r: {} for r in ROLES}
+    metrics_rows = []
     categorical_cols = cfg.segment_keys
 
-    print(f"[6/8] Train forecasting models ({strategy})")
+    def _load(path: str, mode: str) -> ForecastModel:
+        if not os.path.exists(path):
+            raise FileNotFoundError(
+                f"--skip_train: 모델 파일이 없습니다: {path}. 다른 폴더의 모델을 쓰려면 --model_dir를 주세요."
+            )
+        fm = _load_pickle(path)
+        label = os.path.relpath(path, load_dir)
+        check_model_feature_version(fm, panel_feature_version, label=label)
+        check_model_feature_cols(fm, panel_fe.columns, label=label)
+        got = getattr(fm, "target_mode", "level_log") or "level_log"
+        if got != mode:
+            raise ValueError(f"{label}: 학습 대상 모드 {got}이 선택표({mode})와 다릅니다")
+        loaded.append(path)
+        return fm
+
+    def _train(tgt_col: str, h: int, mode: str, end, path: str) -> ForecastModel:
+        fm = train_lgbm_forecast(panel_fe, kpi_col=tgt_col, horizon=h, categorical_cols=categorical_cols,
+                                 train_end_month=end, cfg=cfg, target_mode=mode)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fm.save(path)
+        trained.append(path)
+        if on_saved is not None:
+            on_saved(path)
+        return fm
+
+    print("[6/8] Train or load forecasting models (model_registry.json)")
     for kpi, tgt_col in model_targets.items():
         if tgt_col not in panel_fe.columns:
             continue
         for h in cfg.horizons:
-            if strategy == "auto":
-                use_ensemble = best_model_map.get((kpi, h), "lgbm") == "ensemble"
-            else:
-                use_ensemble = strategy == "ensemble"
-            if use_ensemble:
-                ensemble_load_path = os.path.join(load_dir, model_file_name(kpi, h, "ensemble"))
-                if skip_train and not os.path.exists(ensemble_load_path):
-                    # 저장된 앙상블이 없으면 LightGBM으로 넘어간다
-                    use_ensemble = False
-                elif skip_train:
-                    em = _load(ensemble_load_path)
-                else:
-                    em = train_ensemble_forecast(
-                        panel_fe,
-                        kpi_col=tgt_col,
-                        horizon=h,
-                        categorical_cols=categorical_cols,
-                        train_end_month=train_end,
-                        tune_hyperparams=ensemble_tune,
-                        n_trials=ensemble_trials,
-                        tune_timeout=ensemble_timeout,
-                        use_feature_selection=ensemble_fs,
-                        verbose=False,
+            spec = selection.get((kpi, h))
+            if spec is None:
+                raise KeyError(f"모델 선택표에 {kpi} h={h} 항목이 없습니다({selection_path or '선택표'})")
+            kind, mode = registry_entry_spec(spec)
+            if kind in BASELINE_TYPES:
+                entry = baseline_entry(kind, kpi, tgt_col, h)
+                for role in ROLES:
+                    if role != "asof" or h == 1:
+                        regs[role][(kpi, h)] = entry
+                if train_end is not None and not skip_train:
+                    met = evaluate_predictions(
+                        panel_fe, tgt_col, h, lambda d, e=entry: predict_model(e, d, panel=panel_fe),
+                        test_start_month=test_start, test_end_month=test_end,
                     )
-                    ensemble_path = os.path.join(save_dir, model_file_name(kpi, h, "ensemble"))
-                    with open(ensemble_path, "wb") as f:
-                        pickle.dump(em, f)
-                    trained.append(ensemble_path)
-                    _saved(ensemble_path)
-                    met = evaluate_ensemble(
-                        em, panel_fe, kpi_col=tgt_col, horizon=h, test_start_month=test_start, test_end_month=test_end
-                    )
-                    if met:
-                        met.update({"kpi": kpi, "target_col": tgt_col, "horizon": h})
-                        metrics_rows.append(met)
-                if use_ensemble:
-                    registry[(kpi, h)] = {"type": "ensemble", "model": em}
-                    continue
+                    metrics_rows.append({**met, "kpi": kpi, "target_col": tgt_col, "horizon": h,
+                                         "model_type": model_label(entry)})
+                continue
 
-            if skip_train:
-                model_path = os.path.join(load_dir, model_file_name(kpi, h, "lgbm"))
-                if not os.path.exists(model_path):
-                    raise FileNotFoundError(
-                        f"--skip_train: 모델 파일이 없습니다: {model_path}. "
-                        "다른 폴더의 모델을 쓰려면 --model_dir를 주세요."
+            roles = ["prod"] + (["eval"] if train_end is not None else []) + (["asof"] if h == 1 else [])
+            for role in roles:
+                if skip_train:
+                    fm = _load(model_path(load_dir, role, kpi, h), mode)
+                else:
+                    end = {"prod": None, "eval": train_end, "asof": asof_end}[role]
+                    fm = _train(tgt_col, h, mode, end, model_path(save_dir, role, kpi, h))
+                if role == "asof":
+                    label_end = getattr(fm, "label_end", None)
+                    if label_end is None or pd.Timestamp(label_end) >= alert_month:
+                        raise ValueError(
+                            f"asof/{model_file_name(kpi, h)}: 학습 라벨({label_end})이 경보 대상 월 "
+                            f"{_month_str(alert_month)} 이후라 표본 외 예측이 아닙니다. 다시 학습하세요."
+                        )
+                regs[role][(kpi, h)] = lgbm_entry(fm, kpi)
+                if role == "eval" and not skip_train:
+                    met = evaluate_predictions(
+                        panel_fe, tgt_col, h, lambda d, f=fm: predict_with_model(f, d),
+                        test_start_month=test_start, test_end_month=test_end,
                     )
-                fm = _load(model_path)
-            else:
-                fm = train_lgbm_forecast(
-                    panel_fe,
-                    kpi_col=tgt_col,
-                    horizon=h,
-                    categorical_cols=categorical_cols,
-                    train_end_month=train_end,
-                )
-                model_path = os.path.join(save_dir, model_file_name(kpi, h, "lgbm"))
-                with open(model_path, "wb") as f:
-                    pickle.dump(fm, f)
-                trained.append(model_path)
-                _saved(model_path)
-                met = evaluate_forecast(panel_fe, fm, test_start_month=test_start, test_end_month=test_end)
-                met.update({"kpi": kpi, "target_col": tgt_col, "horizon": h})
-                metrics_rows.append(met)
-            registry[(kpi, h)] = {"type": "lgbm", "model": fm}
+                    metrics_rows.append({**met, "kpi": kpi, "target_col": tgt_col, "horizon": h,
+                                         "model_type": model_label(regs[role][(kpi, h)]),
+                                         "n_iter": fm.n_iter, "train_end": fm.train_end})
+
+    if selection_path and not skip_train:
+        dst = os.path.join(save_dir, MODEL_REGISTRY_NAME)
+        if not (os.path.exists(dst) and os.path.samefile(selection_path, dst)):
+            os.makedirs(save_dir, exist_ok=True)
+            shutil.copyfile(selection_path, dst)
+        if on_saved is not None:
+            on_saved(dst)
 
     metrics = pd.DataFrame(metrics_rows)
     if not metrics.empty:
-        metrics = metrics.sort_values(["kpi", "horizon"])
+        metrics = metrics.sort_values(["kpi", "horizon"]).reset_index(drop=True)
     return TrainResult(
-        registry=registry, metrics=metrics, strategy=strategy, ml_r2_map=ml_r2_map, loaded=loaded, trained=trained
+        eval=regs["eval"], asof=regs["asof"], prod=regs["prod"], metrics=metrics, selection=selection,
+        selection_path=selection_path, alert_month=alert_month, loaded=loaded, trained=trained,
     )
-
-
-def _build_latest_sequences(
-    panel: pd.DataFrame,
-    feature_cols: List[str],
-    seq_len: int,
-    group_col: str = "segment_id",
-    time_col: str = "month",
-) -> Tuple[np.ndarray, List[str]]:
-    panel_sorted = panel.sort_values([group_col, time_col])
-    sequences = []
-    seg_ids = []
-    for seg_id, group in panel_sorted.groupby(group_col):
-        group = group.sort_values(time_col)
-        if len(group) < seq_len:
-            continue
-        x = group.tail(seq_len)[feature_cols].fillna(0.0).values
-        sequences.append(x)
-        seg_ids.append(seg_id)
-    if not sequences:
-        return np.zeros((0, seq_len, len(feature_cols))), []
-    return np.stack(sequences, axis=0), seg_ids
-
-
-def load_dl_predictions(
-    panel_kpi: pd.DataFrame,
-    model_targets: Dict[str, str],
-    cfg: RadarConfig,
-    dl_dir: str,
-) -> Tuple[Dict[str, Dict[str, float]], Dict[str, str]]:
-    """outputs/deep_learning의 아티팩트가 있으면 KPI별 1개월 딥러닝 예측(세그먼트 → 원 단위 값)을 만든다."""
-    dl_pred_maps: Dict[str, Dict[str, float]] = {}
-    dl_model_names: Dict[str, str] = {}
-    for kpi in model_targets.keys():
-        artifacts_path = os.path.join(dl_dir, f"deep_learning_artifacts_{kpi}.pkl")
-        if not os.path.exists(artifacts_path) and kpi == "순유입":
-            artifacts_path = os.path.join(dl_dir, "deep_learning_artifacts.pkl")
-        if not os.path.exists(artifacts_path):
-            continue
-        try:
-            dl_artifacts = _load_pickle(artifacts_path)
-        except Exception:
-            continue
-        if dl_artifacts is None:
-            continue
-        try:
-            import torch
-            from scripts.deep_learning_models import LSTMModel, TemporalFusionTransformer, TransformerModel
-
-            feature_cols = dl_artifacts["feature_cols"]
-            seq_len = int(dl_artifacts["seq_len"])
-            model_name = str(dl_artifacts.get("best_model", "TFT"))
-            model_params = dl_artifacts.get("model_params", {}).get(model_name, {})
-
-            panel_dl = panel_kpi.copy()
-            kpi_cols = [k for k in cfg.kpi_defs.keys() if k in panel_dl.columns]
-            panel_dl = add_lag_features(panel_dl, group_col="segment_id", time_col="month", value_cols=kpi_cols)
-            for c in feature_cols:
-                if c not in panel_dl.columns:
-                    panel_dl[c] = 0.0
-
-            X_scaled = dl_artifacts["scaler_X"].transform(panel_dl[feature_cols].fillna(0.0))
-            panel_dl_scaled = panel_dl.copy()
-            panel_dl_scaled[feature_cols] = X_scaled
-
-            X_seq, seg_ids = _build_latest_sequences(panel_dl_scaled, feature_cols, seq_len)
-            if len(seg_ids) > 0:
-                model_path = os.path.join(dl_dir, f"{model_name.lower()}_model_{kpi}.pt")
-                if not os.path.exists(model_path) and kpi == "순유입":
-                    model_path = os.path.join(dl_dir, f"{model_name.lower()}_model.pt")
-                if model_name == "LSTM":
-                    model = LSTMModel(**model_params)
-                elif model_name == "Transformer":
-                    model = TransformerModel(**model_params)
-                else:
-                    model = TemporalFusionTransformer(**model_params)
-
-                if os.path.exists(model_path):
-                    model.load_state_dict(torch.load(model_path, map_location="cpu"))
-                    model.eval()
-                    with torch.no_grad():
-                        preds_scaled = model(torch.FloatTensor(X_seq)).cpu().numpy().reshape(-1, 1)
-                    preds = dl_artifacts["scaler_y"].inverse_transform(preds_scaled).flatten()
-                    dl_pred_maps[kpi] = dict(zip(seg_ids, preds))
-                    dl_model_names[kpi] = model_name
-                    print(f"  └─ {kpi} DL 예측 준비: {model_name} ({len(seg_ids)} segments)")
-        except Exception as e:
-            print(f"  └─ {kpi} DL 예측 로드 실패 (ML 사용): {e}")
-    return dl_pred_maps, dl_model_names
 
 
 def predict_next(
@@ -336,123 +357,46 @@ def predict_next(
     model_targets: Dict[str, str],
     cfg: RadarConfig,
     *,
-    segment_meta: pd.DataFrame,
-    dl_pred_maps: Optional[Dict[str, Dict[str, float]]] = None,
-    strategy: str = "lgbm",
-    ml_r2_map: Optional[Dict[Tuple[str, int], Dict[str, float]]] = None,
-    prefer_dl_when_close: bool = False,
-    ml_diff_threshold: float = 0.01,
+    base_month: Optional[pd.Timestamp] = None,
+    observed_only: bool = True,
 ) -> pd.DataFrame:
-    """패널 마지막 달 행으로 다음 1~3개월을 예측한다.
+    """base_month(기본 패널 마지막 달) 행으로 다음 1~3개월을 예측한다(registry에는 TrainResult.prod).
 
-    반환: segment_id, pred_month, KPI별 원 단위 예측 열(KPI 이름). pred_month마다 세그먼트 한 행.
+    반환(FORECAST_COLS, 긴 형식): segment_id, base_month, target_month, horizon, kpi, pred(원 단위, 백만원),
+    model_type. observed_only면 base_month에 관측된(고객 > 0) 세그먼트만. 예측은 모델 출력을 원 척도로
+    되돌린 값 그대로다(사후 보정 없음).
     """
-    dl_pred_maps = dl_pred_maps or {}
-    ml_r2_map = ml_r2_map or {}
-
-    # 세그먼트별 최근 6개월 평균(원 단위). 예측 보정에 쓴다.
-    scale_factors = {}
-    for kpi in model_targets.keys():
-        if kpi not in panel_fe.columns:
-            continue
-        recent_months = sorted(panel_fe["month"].unique())[-6:]
-        recent_data = panel_fe[panel_fe["month"].isin(recent_months)]
-        scale_factors[kpi] = recent_data.groupby("segment_id")[kpi].mean().to_dict()
-
-    last_month = panel_fe["month"].max()
-    latest_rows = panel_fe[panel_fe["month"] == last_month].copy()
-    forecasts = []
+    base_month = pd.Timestamp(base_month) if base_month is not None else panel_fe["month"].max()
+    rows = panel_fe[panel_fe["month"] == base_month]
+    if observed_only:
+        rows = restrict_to_observed(rows, panel_fe, base_month)
+    parts = []
     for kpi in model_targets:
         for h in cfg.horizons:
-            model_entry = registry.get((kpi, h))
-            if model_entry is None:
+            entry = registry.get((kpi, h))
+            if entry is None:
                 continue
-            y_hat = predict_model(model_entry, latest_rows)
-            y_raw = inverse_target_transform(kpi, y_hat)
-
-            # 순유입 등: 딥러닝 1개월 예측이 있으면 그 값을 쓴다
-            if h == 1 and kpi in dl_pred_maps:
-                use_dl = False
-                if prefer_dl_when_close and strategy == "auto":
-                    scores = ml_r2_map.get((kpi, h), {})
-                    if "lgbm" in scores and "ensemble" in scores:
-                        if abs(scores["lgbm"] - scores["ensemble"]) <= ml_diff_threshold:
-                            use_dl = True
-                if use_dl or kpi == "순유입":
-                    seg_ids = latest_rows["segment_id"].values
-                    dl_map = dl_pred_maps.get(kpi, {})
-                    y_raw = np.array([dl_map.get(seg_id, y_raw[i]) for i, seg_id in enumerate(seg_ids)])
-
-            # 스케일 보정: 예측값이 최근 평균 대비 너무 작거나 크면 보정
-            if kpi in scale_factors:
-                seg_means = scale_factors[kpi]
-                for i, seg_id in enumerate(latest_rows["segment_id"].values):
-                    if seg_id in seg_means:
-                        hist_mean = seg_means[seg_id]
-                        if hist_mean > 1 and y_raw[i] > 0:
-                            if y_raw[i] < hist_mean * 0.3:
-                                y_raw[i] = hist_mean * 0.8
-                            elif y_raw[i] > hist_mean * 3.0:
-                                y_raw[i] = hist_mean * 1.3
-
-            forecasts.append(pd.DataFrame({
-                "segment_id": latest_rows["segment_id"].values,
-                "pred_month": month_add(last_month, h),
-                kpi: y_raw,
+            y_hat = predict_model(entry, rows, panel=panel_fe)
+            parts.append(pd.DataFrame({
+                "segment_id": rows["segment_id"].to_numpy(),
+                "base_month": base_month,
+                "target_month": month_add(base_month, h),
+                "horizon": int(h),
+                "kpi": kpi,
+                "pred": inverse_target_col(_entry_target_col(entry), y_hat),
+                "model_type": model_label(entry),
             }))
+    if not parts:
+        return pd.DataFrame(columns=FORECAST_COLS)
+    return pd.concat(parts, ignore_index=True)[FORECAST_COLS]
 
-    if not forecasts:
-        return pd.DataFrame()
 
-    fc = forecasts[0]
-    for t in forecasts[1:]:
-        fc = fc.merge(t, on=["segment_id", "pred_month"], how="outer")
-
-    # 전체 합계 스케일 보정: 예측 합계가 마지막 달 실적 합계와 크게 다르면 비례 조정
-    last_month_data = panel_fe[panel_fe["month"] == last_month]
-    for kpi in model_targets.keys():
-        kpi_cols_in_fc = [c for c in fc.columns if c.startswith(kpi)]
-        if not kpi_cols_in_fc:
-            continue
-        actual_sum = last_month_data[kpi].sum()
-        for kpi_col in kpi_cols_in_fc:
-            pred_sum = fc[kpi_col].sum()
-            if pred_sum > 0 and actual_sum > 0:
-                ratio = actual_sum / pred_sum
-                if ratio > 1.3:
-                    scale_factor = min(ratio, 2.5) * 0.95
-                    fc[kpi_col] *= scale_factor
-                    print(f"     {kpi_col}: 스케일 보정 적용 (x{scale_factor:.2f})")
-                elif ratio < 0.7:
-                    scale_factor = max(ratio, 0.5) * 1.05
-                    fc[kpi_col] *= scale_factor
-                    print(f"     {kpi_col}: 스케일 보정 적용 (x{scale_factor:.2f})")
-
-    print("  └─ Applying Hierarchical Reconciliation (MinT)...")
-    kpi_cols_to_reconcile = [c for c in ["예금총잔액", "대출총잔액", "카드총사용", "디지털거래금액", "FX총액"] if c in fc.columns]
-    if kpi_cols_to_reconcile:
-        try:
-            fc = reconcile_forecasts(
-                base_forecasts=fc,
-                segment_meta=segment_meta,
-                kpi_cols=kpi_cols_to_reconcile,
-                historical_data=panel_fe,
-                method="mint",
-                month_col="pred_month",
-                segment_col="segment_id",
-            )
-            print(f"     Reconciled KPIs: {kpi_cols_to_reconcile}")
-        except Exception as e:
-            print(f"     Reconciliation skipped: {e}")
-
-    # horizon별 병합에서 생긴 KPI_x, KPI_y 열을 KPI 열 하나로 합친다(앞 열의 결측이 아닌 값 우선)
-    for kpi in model_targets.keys():
-        cols_x = [c for c in fc.columns if c == f"{kpi}_x"]
-        cols_y = [c for c in fc.columns if c == f"{kpi}_y"]
-        if cols_x or cols_y:
-            all_cols = ([kpi] if kpi in fc.columns else []) + cols_x + cols_y
-            if len(all_cols) > 1:
-                fc[kpi] = fc[all_cols].bfill(axis=1).iloc[:, 0]
-                fc = fc.drop(columns=[c for c in all_cols if c != kpi], errors="ignore")
-                print(f"     Merged {all_cols} → {kpi}")
-    return fc
+def forecasts_wide(fc: pd.DataFrame) -> pd.DataFrame:
+    """긴 형식 예측 → segment_id, pred_month, KPI별 열(추천·대시보드 입력 형식). 대상 월마다 세그먼트 한 행."""
+    if fc.empty:
+        return pd.DataFrame(columns=["segment_id", "pred_month"])
+    wide = fc.pivot_table(index=["segment_id", "target_month"], columns="kpi", values="pred", aggfunc="first")
+    wide = wide.reset_index().rename(columns={"target_month": "pred_month"})
+    wide.columns.name = None
+    kpis = [k for k in dict.fromkeys(fc["kpi"]) if k in wide.columns]
+    return wide[["segment_id", "pred_month", *kpis]].sort_values(["pred_month", "segment_id"]).reset_index(drop=True)

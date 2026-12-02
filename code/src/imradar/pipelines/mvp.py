@@ -24,7 +24,8 @@ from imradar.pipelines.build_panel import (
     build_feature_panel,
     resolve_external_dir,
 )
-from imradar.pipelines.forecasting import TrainResult, load_dl_predictions, predict_next, train_models
+from imradar.models.selection import MODEL_REGISTRY_NAME
+from imradar.pipelines.forecasting import TrainResult, forecasts_wide, model_label, predict_next, train_models
 from imradar.pipelines.fx import FxResult, build_fx
 from imradar.pipelines.manifest import RunManifest
 from imradar.pipelines.render import RenderInputs, render_outputs
@@ -43,6 +44,8 @@ class MvpOptions:
     encoding: str = "cp949"
     out_dir: str = os.path.join(CODE_ROOT, "outputs")
     model_dir: Optional[str] = None  # --skip_train에서 모델을 읽을 폴더(기본 out_dir/models)
+    # 모델 선택표(model_registry.json, scripts/backtest_models.py 출력). 기본: 학습 시 out_dir/models, --skip_train 시 model_dir
+    model_selection: Optional[str] = None
     external_dir: Optional[str] = None
     use_external: bool = False
     train_end: Optional[str] = None
@@ -50,14 +53,6 @@ class MvpOptions:
     test_end: Optional[str] = "202412"
     topn_watchlist: int = 50
     skip_train: bool = False
-    model_strategy: str = "lgbm"
-    model_selection_csv: Optional[str] = os.path.join(CODE_ROOT, "outputs", "model_evaluation.csv")
-    ensemble_tune: bool = False
-    ensemble_trials: int = 30
-    ensemble_timeout: int = 300
-    ensemble_fs: bool = False
-    ml_diff_threshold: float = 0.01
-    prefer_dl_when_close: bool = False
     strict: bool = False  # 실패를 허용하던 단계(대시보드·PDF·FX 등)가 실패해도 멈춤
     overwrite_panel: bool = False  # 패널 모드에서 입력 패널 파일과 같은 경로에 패널을 다시 씀
     repo_root: str = CODE_ROOT
@@ -68,7 +63,8 @@ class MvpResult:
     features: FeaturePanel
     train: TrainResult
     month: pd.Timestamp
-    forecasts: pd.DataFrame
+    forecasts: pd.DataFrame  # 긴 형식(forecasting.FORECAST_COLS)
+    forecasts_wide: pd.DataFrame  # segment_id, pred_month, KPI 열
     alerts: pd.DataFrame
     watchlist: pd.DataFrame
     drivers: pd.DataFrame
@@ -156,72 +152,55 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
         path=manifest.rel(panel_out),
     )
 
-    # [6] 학습 또는 로드
+    # [6] 선택표대로 모델 세 벌(eval·asof·prod) 학습 또는 로드
     train_end, test_start, test_end = _month_window(opts)
     save_dir = os.path.join(out_dir, "models")
     load_dir = opts.model_dir or save_dir
+    selection = opts.model_selection or os.path.join(load_dir if opts.skip_train else save_dir, MODEL_REGISTRY_NAME)
+    last_month = panel_fe["month"].max()
     tr = train_models(
         panel_fe,
         fp.model_targets,
         cfg,
+        selection=selection,
         save_dir=save_dir,
         load_dir=load_dir,
         skip_train=opts.skip_train,
-        strategy=opts.model_strategy,
         train_end=train_end,
         test_start=test_start,
         test_end=test_end,
-        model_selection_csv=opts.model_selection_csv,
-        ensemble_tune=opts.ensemble_tune,
-        ensemble_trials=opts.ensemble_trials,
-        ensemble_timeout=opts.ensemble_timeout,
-        ensemble_fs=opts.ensemble_fs,
+        alert_month=last_month,
         panel_feature_version=fp.feature_version,
         on_saved=manifest.add_output,
     )
+    learned = [e["model"] for reg in (tr.eval, tr.asof, tr.prod) for e in reg.values() if e["type"] == "lgbm"]
     manifest.update(
         "models",
-        strategy=tr.strategy,
+        selection=os.path.abspath(selection),
+        types={f"{k}_h{h}": model_label(e) for (k, h), e in tr.prod.items()},
+        alert_month=last_month.strftime("%Y-%m"),
         load_dir=os.path.abspath(load_dir) if opts.skip_train else None,
         loaded=[os.path.abspath(p) for p in tr.loaded],
         trained=[manifest.rel(p) for p in tr.trained],
-        feature_versions=sorted({model_feature_version(e["model"]) for e in tr.registry.values()}),
+        feature_versions=sorted({model_feature_version(m) for m in learned}),
     )
     if not tr.metrics.empty:
         print(f"Saved metrics: {manifest.write_csv(tr.metrics, 'forecast_metrics.csv')}")
 
-    # [7] 다음 1~3개월 예측
-    last_month = panel_fe["month"].max()
+    # [7] 다음 1~3개월 예측(운영 모델)
     print(f"[7/8] Forecast next horizons from last observed month={last_month.date()}")
-    if fp.source == "raw":
-        dl_pred_maps, _ = load_dl_predictions(
-            fp.panel_kpi, fp.model_targets, cfg, os.path.join(out_dir, "deep_learning")
-        )
-    else:
-        # 딥러닝 아티팩트는 원천 경로 피처로 만든 것이라 패널 모드에서는 쓰지 않는다
-        print("  └─ 패널 모드: 딥러닝 예측 건너뜀")
-        dl_pred_maps = {}
-    fc = predict_next(
-        panel_fe,
-        tr.registry,
-        fp.model_targets,
-        cfg,
-        segment_meta=fp.segment_meta,
-        dl_pred_maps=dl_pred_maps,
-        strategy=tr.strategy,
-        ml_r2_map=tr.ml_r2_map,
-        prefer_dl_when_close=opts.prefer_dl_when_close,
-        ml_diff_threshold=opts.ml_diff_threshold,
-    )
-    if not fc.empty:
-        print(f"Saved next forecasts: {manifest.write_csv(fc, os.path.join('forecasts', 'segment_forecasts_next.csv'))}")
+    # 긴 형식(FORECAST_COLS, 당월 관측 세그먼트만)으로 저장하고, 추천·대시보드에는 KPI 열 형식으로 넘긴다
+    fc_long = predict_next(panel_fe, tr.prod, fp.model_targets, cfg, base_month=last_month)
+    if not fc_long.empty:
+        print(f"Saved next forecasts: {manifest.write_csv(fc_long, os.path.join('forecasts', 'segment_forecasts_next.csv'))}")
+    fc = forecasts_wide(fc_long)
 
-    # 마지막 달 경보·워치리스트·설명
-    alerts = score_alerts_for_month(panel_fe, tr.registry, fp.model_targets, last_month)
+    # 마지막 달 경보·워치리스트·설명. 경보 대상 월의 라벨을 보지 않은 as-of 모델(기준선이면 기준선)을 쓴다
+    alerts = score_alerts_for_month(panel_fe, tr.asof, fp.model_targets, last_month)
     watchlist = build_watchlist_for_month(alerts, fp.segment_meta, top_n=opts.topn_watchlist)
     if not watchlist.empty:
         print(f"Saved watchlist: {manifest.write_csv(watchlist, 'watchlist_alerts.csv')}")
-    drivers = build_drivers(alerts, watchlist, panel_fe, tr.registry, fp.model_targets, last_month)
+    drivers = build_drivers(alerts, watchlist, panel_fe, tr.asof, fp.model_targets, last_month)
     if not drivers.empty:
         print(f"Saved drivers: {manifest.write_csv(drivers, 'watchlist_drivers.csv')}")
 
@@ -266,6 +245,6 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
     )
     print("DONE.")
     return MvpResult(
-        features=fp, train=tr, month=last_month, forecasts=fc, alerts=alerts, watchlist=watchlist,
-        drivers=drivers, actions=actions, enhanced_actions=enhanced, fx=fx, manifest=manifest,
+        features=fp, train=tr, month=last_month, forecasts=fc_long, forecasts_wide=fc, alerts=alerts,
+        watchlist=watchlist, drivers=drivers, actions=actions, enhanced_actions=enhanced, fx=fx, manifest=manifest,
     )

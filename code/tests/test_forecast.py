@@ -1,4 +1,4 @@
-"""예측 경로: train_lgbm_forecast, evaluate_forecast/evaluate_ensemble 지표, 예측 재구성."""
+"""예측 경로: train_lgbm_forecast, evaluate_forecast 지표, 예측 재구성."""
 
 import numpy as np
 import pandas as pd
@@ -8,12 +8,11 @@ from imradar.config import RadarConfig
 from imradar.eval.frames import LABEL_COLS, evaluate_predictions, value_at
 from imradar.features.kpi import inverse_target_col
 from imradar.features.version import FEATURE_VERSION
-from imradar.models.forecast_ensemble import EnsembleModel, evaluate_ensemble
 from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast, predict_with_model, train_lgbm_forecast
 
 M = pd.Timestamp
 # 테스트용 작은 LightGBM(다른 작업과 CPU를 나눠 써도 금방 끝나도록)
-LIGHT = RadarConfig(lgbm_n_estimators=20, lgbm_num_leaves=7, lgbm_min_child_samples=5, lgbm_early_stopping_rounds=5)
+LIGHT = RadarConfig(lgbm_n_estimators=20, lgbm_num_leaves=7, lgbm_min_child_samples=5, lgbm_tree_checkpoints=(5, 10, 20))
 
 
 class _ColumnModel:
@@ -93,19 +92,9 @@ def test_evaluate_forecast_empty_window(target_panel):
     assert np.isnan(m["r2"]) and np.isnan(m["wape"])
 
 
-def test_evaluate_ensemble_uses_same_metric_block(target_panel):
-    em = EnsembleModel(
-        kpi="log1p_예금총잔액", horizon=1, feature_cols=["log1p_예금총잔액"], categorical_cols=[],
-        models={k: _ColumnModel() for k in ("lgbm", "xgb", "catboost")},
-        weights={"lgbm": 0.5, "xgb": 0.25, "catboost": 0.25}, best_params={},
-    )
-    kw = dict(test_start_month=M("2023-01-01"))
-    m = evaluate_ensemble(em, target_panel, kpi_col="log1p_예금총잔액", horizon=1, **kw)
-    assert m == pytest.approx(evaluate_forecast(target_panel, _stub("log1p_예금총잔액"), **kw), nan_ok=True)
-    # pre_birth 행은 평가에서 빠진다
+def test_evaluate_forecast_skips_pre_birth_rows(target_panel):
+    m = evaluate_forecast(target_panel, _stub("log1p_예금총잔액"), test_start_month=M("2023-01-01"))
     assert m["n"] == 6 * 17
-    assert evaluate_ensemble(em, target_panel, kpi_col="log1p_예금총잔액", horizon=1,
-                             test_start_month=M("2030-01-01")) == {}
 
 
 def test_train_lgbm_forecast_runs_without_external_columns(target_panel):
@@ -123,7 +112,10 @@ def test_train_lgbm_forecast_runs_without_external_columns(target_panel):
     np.testing.assert_allclose(np.log1p(raw), np.maximum(pred, 0.0))
 
 
-def test_train_lgbm_cv_scores_have_no_smape(target_panel):
+def test_train_lgbm_has_no_ineffective_subsample(target_panel):
+    # bagging_freq=0이면 subsample은 쓰이지 않으므로 설정하지 않는다(설정해도 예측이 같음)
     fm = train_lgbm_forecast(target_panel, kpi_col="log1p_예금총잔액", horizon=1, cfg=LIGHT,
-                             categorical_cols=LIGHT.segment_keys, use_cv=True, cv_folds=2)
-    assert set(fm.cv_scores) == {"mae", "rmse", "r2"}
+                             categorical_cols=LIGHT.segment_keys)
+    params = fm.model.get_params()
+    assert params["subsample"] == 1.0 and params["subsample_freq"] == 0
+    assert not hasattr(RadarConfig(), "lgbm_subsample")

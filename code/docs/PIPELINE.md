@@ -11,23 +11,23 @@
 
 두 모드는 `BasePanel(panel, segment_meta, external)`에서 만나고, 그 뒤는 같은 코드를 탑니다. 피처는 입력 행 순서와 무관합니다. 커밋 패널(v1)을 기초 열에서 다시 계산하면 v2에서 정의가 바뀐 rolling·변화 피처를 뺀 열은 커밋 값과 같고, 바뀐 열은 새 정의와 같으며, `is_observed`가 하나 더 생깁니다(`tests/test_golden_panel.py`, 아래 '실행 기록과 버전' 참고). 원천이 꼭 필요한 경우는 집계 규칙·세그먼트 키·기간을 바꿀 때뿐입니다.
 
-패널 모드의 차이: 딥러닝 순유입 예측을 읽지 않고, 입력 패널과 같은 경로에는 패널을 다시 쓰지 않으며(`--overwrite_panel`로 허용), `--external_dir`는 FX 레짐의 일별 환율 파일에만 씁니다.
+패널 모드의 차이: 입력 패널과 같은 경로에는 패널을 다시 쓰지 않으며(`--overwrite_panel`로 허용), `--external_dir`는 FX 레짐의 일별 환율 파일에만 씁니다.
 
 ## 단계
 
 | 단계 | 함수 (`imradar.pipelines.*`) | 입력 | 출력 |
 |------|------------------------------|------|------|
 | 4~5 KPI·피처 | `build_panel.build_feature_panel(base, cfg, source)` | `BasePanel` | `FeaturePanel` |
-| 6 학습·로드 | `forecasting.train_models(panel_fe, model_targets, cfg, save_dir=, load_dir=, skip_train=, ...)` | `panel_fe` | `TrainResult(registry, metrics, ...)` |
-| 7 예측 | `forecasting.predict_next(panel_fe, registry, model_targets, cfg, segment_meta=, ...)` | 패널 마지막 달 행 | `forecasts` |
-| 경보 | `alerting.score_alerts_for_month(panel_fe, registry, model_targets, month)` | 월 m 실적, m-1 행의 1개월 예측 | `alerts` |
+| 6 학습·로드 | `forecasting.train_models(panel_fe, model_targets, cfg, selection=, save_dir=, load_dir=, skip_train=, alert_month=, ...)` | `panel_fe`, 모델 선택표 | `TrainResult(eval, asof, prod, metrics, ...)` |
+| 7 예측 | `forecasting.predict_next(panel_fe, tr.prod, model_targets, cfg, base_month=)` | 패널 마지막 달 관측 세그먼트 행 | `forecasts`(긴 형식) → `forecasting.forecasts_wide` |
+| 경보 | `alerting.score_alerts_for_month(panel_fe, tr.asof, model_targets, month)` | 월 m 실적, m-1 행의 1개월 표본 외 예측 | `alerts` |
 | 워치리스트 | `alerting.build_watchlist_for_month(alerts, segment_meta, top_n)` | `alerts` | `watchlist` |
-| 설명 | `alerting.build_drivers(alerts, watchlist, panel_fe, registry, model_targets, month)` | m-1 행 | `drivers` |
-| 추천 | `actions.next_month_preds` → `recommend_rule_actions`, `recommend_enhanced`, `enrich_with_similarity` | `forecasts`, `alerts` | `actions` 등 |
+| 설명 | `alerting.build_drivers(alerts, watchlist, panel_fe, tr.asof, model_targets, month)` | m-1 행 | `drivers` |
+| 추천 | `actions.next_month_preds` → `recommend_rule_actions`, `recommend_enhanced`, `enrich_with_similarity` | `forecasts_wide`, `alerts` | `actions` 등 |
 | FX | `fx.build_fx(panel_fe, external_dir)` | 일별 환율 파일, 없으면 패널 `usd_krw_*` | `FxResult(regime, scores, summary)` |
 | 8 출력 | `render.render_outputs(RenderInputs, out_dir, manifest)` | 위 결과(메모리) | 대시보드 00~03·05, PDF |
 
-예측 한 번은 `forecasting.predict_model(entry, df)`(학습 대상 척도), 월별 원 단위 예측은 `alerting.predict_for_month(panel_fe, registry, kpi, month, horizon)`입니다. 예측 평가와 롤링 원점 백테스트는 아래 '평가와 백테스트'의 `imradar.eval`을 씁니다.
+예측 한 번은 `forecasting.predict_model(entry, df, panel=)`(학습 대상 척도. 계절 나이브는 1년 전 값을 `panel`에서 찾음)입니다. 경보 단계가 쓰는 대상 월 m의 표본 외 예측은 `forecasting.forecasts_for_month(panel_fe, tr.asof, m, kpis=, horizon=1)`(아래 `forecasts`와 같은 긴 형식 열, `base_month` = m − h, 세그먼트는 m − h 패널 행 전부)이고, KPI 하나는 `forecasting.predict_for_month(panel_fe, registry, kpi, m, horizon)`(열 `segment_id`, `month`, `pred_{kpi}`. `alerting.predict_for_month`는 이 함수를 부름)입니다. m − h 행에 항목을 적용하며 기준선이면 지속성 y(m−h), 계절 나이브 y(m−12)입니다. 학습 모델의 `label_end`가 m 이후면(예: `tr.prod`를 넘김) 표본 외가 아니므로 `ValueError`로 멈춥니다(`forecasting.check_out_of_sample`. `label_end`가 없는 옛 pkl은 검사하지 않음). 예측 평가와 롤링 원점 백테스트는 아래 '평가와 백테스트'의 `imradar.eval`을 씁니다.
 
 ## 데이터 계약
 
@@ -49,9 +49,17 @@
 - `activity_frame(panel, month)`, `observed_segments(panel, month)`, `restrict_to_observed(df, panel, month)`: 한 달의 활동 상태 표, 관측 세그먼트, 예측 출력을 당월 관측 세그먼트로 줄이는 옵션.
 - 모두 (세그먼트, 월)로 찾으므로 입력 행 순서와 무관합니다.
 
-**모델 레지스트리** — `{(KPI 이름, horizon): {"type": "lgbm" | "ensemble", "model": ForecastModel | EnsembleModel}}`.
+**모델 선택표** (`models/model_registry.json`, `models.selection`) — KPI × horizon마다 운영에 쓸 후보 하나와 근거. `scripts/backtest_models.py --registry_json`이 롤링 원점 백테스트(아래)로 만들고 `run_mvp`가 읽습니다(`--model_selection`, 기본: 학습 시 `<out_dir>/models`, `--skip_train` 시 `--model_dir`. 학습하면 선택표를 `<out_dir>/models`에 복사). `models[]` 항목: `kpi`, `horizon`, `target_col`, `candidate`(`persistence` | `seasonal_naive` | `lgbm_level_log` | `lgbm_delta_log` | `lgbm_delta_raw_l1`), `type`(`naive` | `seasonal_naive` | `lgbm`), `target_mode`(lgbm만), `pooled_wape`, `ref_model`·`ref_wape`(최선 기준선), `best_learned`·`best_learned_wape`·`best_learned_windows_won`, `n_windows`, `evidence`(후보별 통합 `wape`, `sum_ratio`, `r2`, `obs_wape`, `pos_medae_log`, `pos_win_rate`, `windows_won`). 최상위: `rule`, `metric`, `train_ends`, `window`, `embargo`, `candidates`, `feature_version`, `created_at`.
 
-**`forecasts`** (`forecasts/segment_forecasts_next.csv`) — `segment_id`, `pred_month`, KPI 6열(원 단위, 백만원). `pred_month`마다 세그먼트 한 행.
+**모델 레지스트리** — `{(KPI 이름, horizon): {"type", "model", "kpi", "target_col", "horizon", "candidate"}}`. `type`은 `lgbm`(`model`은 `ForecastModel`), `naive`(지속성 y(t+h)=y(t)), `seasonal_naive`(y(t+h−12), 없으면 지속성). 기준선은 학습이 없고 `model`이 `None`입니다. `TrainResult`는 세 벌을 가집니다.
+- `eval`: 학습 원점월 ≤ `train_end`(기본 `test_start` 직전 달, `test_start` 이후면 멈춤), 라벨 ≤ `train_end`+1. `forecast_metrics.csv`(원점월 `test_start`~`test_end`, 기준선 항목 포함, `model_type` 열)와 `evaluate_models.py`가 씁니다.
+- `asof`: 경보 대상 월 M(`alert_month`, 기본 패널 마지막 달)의 라벨을 학습하지 않은 h=1 모델(원점월 ≤ M−2, 라벨 ≤ M−1). 경보·설명용.
+- `prod`: 라벨이 있는 모든 행으로 학습. 다음 1~3개월 예측용.
+학습 모델로 선택된 항목만 학습해 `models/eval/`, `models/asof/`, `models/prod/` 아래 `lgbm_{KPI}_h{h}.pkl`로 저장합니다(기준선은 pkl 없음). `--skip_train`은 같은 폴더에서 읽고, 선택표와 학습 대상 모드가 다르거나 as-of 모델의 라벨이 M 이후면 멈춥니다.
+
+**`ForecastModel`** (`models.forecast_lgbm`) — 학습 대상 모드 `target_mode`: `level_log`(t+h 학습 대상 척도 값, L2), `delta_log`(학습 대상 척도 변화량, L2, 현재값에 더함), `delta_raw_l1`(원 척도 변화량, L1 목적함수, 원 척도 현재값에 더하고 순유입 외에는 0 미만을 0으로). 학습 행은 평가 행(`target_frame`)과 같고, `train_end`=T면 원점월 ≤ T·라벨 ≤ T+1(h>1 엠바고), `None`이면 라벨이 있는 모든 행. 트리 수는 학습 행의 마지막 `cfg.lgbm_val_months`(3)개 원점월을 검증으로 두고(그보다 앞, 라벨이 첫 검증 원점월을 넘지 않는 행으로 적합) `cfg.lgbm_tree_checkpoints` 중 검증 원 척도 WAPE가 가장 낮은 값을 고른 뒤 학습 행 전체로 다시 적합합니다. 기록 필드: `n_iter`, `train_end`, `label_end`, `n_train`, `val_months`, `val_wape`(기본값이 있어 옛 pkl은 `level_log`로 읽힘). 스레드 수는 `cfg.lgbm_n_jobs`(없으면 `OMP_NUM_THREADS`).
+
+**`forecasts`** (`forecasts/segment_forecasts_next.csv`, `MvpResult.forecasts`) — 긴 형식 `forecasting.FORECAST_COLS`: `segment_id`, `base_month`(예측 기준월 = 패널 마지막 달), `target_month`(= base_month + horizon), `horizon`(1~3), `kpi`, `pred`(원 단위, 백만원), `model_type`(`naive`, `seasonal_naive`, `lgbm_level_log`, `lgbm_delta_log`, `lgbm_delta_raw_l1`). 기준월에 관측된(고객 > 0) 세그먼트만 담습니다(`features.eligibility.restrict_to_observed`). 예측은 모델 출력을 원 척도로 되돌린 값 그대로이고 사후 보정은 없습니다. 추천·대시보드 입력은 `forecasting.forecasts_wide(forecasts)`(`segment_id`, `pred_month`, KPI 열. `MvpResult.forecasts_wide`)입니다.
 
 **`alerts`** — `score_residual_alerts` 출력을 KPI별로 이어 붙인 표: `segment_id`, `month`, `actual`, `predicted`, `residual`, `residual_pct`, `severity`, `alert_type`, `trend_change`, `kpi`, `alert_group`. 대상 KPI는 `alerting.ALERT_KPIS`(예금·대출·카드·디지털).
 
@@ -69,19 +77,19 @@
 
 **지표 블록** (`metrics.forecast_metric_block`, 키 `BLOCK_KEYS`) — 학습 대상 척도: `n`, `mae`, `rmse`, `r2`, `r2_naive`, `skill`(1 − MSE/MSE_지속성), `medae_log`·`medae_log_naive`(중앙 |Δlog|), `win_rate`(지속성보다 오차가 작은 행 비율). 원 척도: `wape`, `wape_naive`, `sum_ratio`(예측합/실측합), `sum_ratio_naive`, `smape_pct`(보조, 0/0은 오차 0), `zero_frac`(실측 0 비율). 계절 나이브를 주면 `r2_snaive`, `medae_log_snaive`, `wape_snaive`, `sum_ratio_snaive`. 부분집합은 접두어로 구분합니다: 없음 = 전체 행, `obs_` = 관측→관측(t, t+h 고객 수 > 0. `features.eligibility.observed_to_observed`, 곧 t와 t+h의 `is_observed`가 모두 1인 행과 같음), `pos_` = 양수→양수(t, t+h 값 > 0. 순유입은 유입→유입 행만이고, 부호가 바뀌는 행은 지속성 오차가 커서 승률을 왜곡하므로 넣지 않습니다). 세그먼트 상대오차는 `pos_medae_log`/`pos_medae_log_naive`/`pos_medae_log_snaive`, `pos_win_rate`로 봅니다.
 
-`models.forecast_lgbm.evaluate_forecast`, `forecast_ensemble.evaluate_ensemble`, `scripts/evaluate_models.py`(→ `model_evaluation.csv`, 식별 열 → `metrics.REPRESENTATIVE_COLS` → 나머지)가 이 블록을 씁니다. 대표 열은 로그 R²·원화 WAPE·합계비(모델/지속성/계절 나이브), 양수→양수 상대오차, 관측 행 R²·WAPE이고, 0↔양수 전이 행이 좌우하는 로그 MSE `skill`은 대표 열에 넣지 않습니다. `evaluate_predictions`는 `predict`에 `LABEL_COLS`를 뺀 행을 원점월 하나씩 넘깁니다. MAPE와 분수 SMAPE(`smape`), 로그 척도 `wmape`는 없앴습니다.
+`models.forecast_lgbm.evaluate_forecast`, `scripts/evaluate_models.py`(`<model_dir>/eval`이 있으면 그 폴더의 평가용 pkl만, `<model_dir>/model_registry.json`이 있으면 학습 모델로 고른 KPI × h의 pkl만 평가하고(기준선으로 고른 KPI × h에 예전 실행이 남긴 pkl은 건너뜀, 학습 대상 모드가 선택표와 다르면 멈춤) 기준선으로 고른 KPI × h는 `model_type` `naive`·`seasonal_naive` 행(`model_file` 없음)으로 → `model_evaluation.csv`, KPI·h 순, 식별 열 → `metrics.REPRESENTATIVE_COLS` → 나머지)가 이 블록을 씁니다. 대표 열은 로그 R²·원화 WAPE·합계비(모델/지속성/계절 나이브), 양수→양수 상대오차, 관측 행 R²·WAPE이고, 0↔양수 전이 행이 좌우하는 로그 MSE `skill`은 대표 열에 넣지 않습니다. `evaluate_predictions`는 `predict`에 `LABEL_COLS`를 뺀 행을 원점월 하나씩 넘깁니다. MAPE와 분수 SMAPE(`smape`), 로그 척도 `wmape`는 없앴습니다.
 
 **롤링 원점 백테스트** (`backtest.run_backtest(panel, candidates, ...)`, CLI `scripts/backtest_models.py`)
 - 학습 종료월 `train_ends`(기본 2023-09, 2023-12, 2024-03, 2024-06)마다 후보를 학습하고 직후 `window`(기본 3)개월을 원점월로 평가. 학습 행은 원점월 ≤ 학습 종료, 라벨 월 ≤ 학습 종료 + 1개월(h>1 엠바고).
-- 후보: `name`, `fit(train, task)`, `predict(frame, task)` → 학습 대상 척도 예측(`output_scale = "raw"`면 원 척도). `train`·`frame`은 평가 행이고 `frame`은 `LABEL_COLS`(`y_true`, `y_true_raw`, `cc_true`)를 뺀 원점월 하나의 행입니다(뒤 원점월 행의 현재값이 앞 원점의 라벨이므로 원점월마다 따로 예측). 하네스 열은 피처로 쓰면 안 되며, `frames.feature_columns(frame, target_col, categorical_cols)`로 고르면 빠집니다. 이 함수는 학습(`train_lgbm_forecast`)과 같은 규칙이라 위 '모델 피처'의 `non_feature_cols`도 뺍니다. `task`는 `Task(kpi, target_col, horizon)`. 함수 `fn(train, frame, task)`는 `FunctionForecaster(name, fn)`로 감쌉니다. 기준선: `baselines.Persistence`, `baselines.SeasonalNaive`. 이미 학습된 모델(`ModelRegistry`, 예: 커밋 pkl)은 `RegistryForecaster(name, registry, trained_through)`로 넣습니다. 다시 학습하지 않으며, `trained_through`(모델 학습 행의 마지막 원점월)를 주면 학습 라벨(`trained_through + h`)이 평가 첫 원점월보다 뒤인 창에서 멈춥니다. 모델 피처 버전이 `panel_version`(기본 현재 `FEATURE_VERSION`)과 다르거나 모델 피처 열이 평가 행에 없으면 `FeatureVersionMismatch`로 멈춥니다. v1 커밋 pkl을 커밋 패널로 재현할 때는 `panel_version=panel_feature_version(패널 경로)`(메타가 없으면 `v1`)를 넘깁니다.
+- 후보: `name`, `fit(train, task)`, `predict(frame, task)` → 학습 대상 척도 예측(`output_scale = "raw"`면 원 척도). `train`·`frame`은 평가 행이고 `frame`은 `LABEL_COLS`(`y_true`, `y_true_raw`, `cc_true`)를 뺀 원점월 하나의 행입니다(뒤 원점월 행의 현재값이 앞 원점의 라벨이므로 원점월마다 따로 예측). 하네스 열은 피처로 쓰면 안 되며, `frames.feature_columns(frame, target_col, categorical_cols)`로 고르면 빠집니다. 이 함수는 학습(`train_lgbm_forecast`)과 같은 규칙이라 위 '모델 피처'의 `non_feature_cols`도 뺍니다. `task`는 `Task(kpi, target_col, horizon)`. 함수 `fn(train, frame, task)`는 `FunctionForecaster(name, fn)`로 감쌉니다. 기준선: `baselines.Persistence`, `baselines.SeasonalNaive`. 학습 모델 후보는 `models.selection.make_candidate(name, cfg)`(`LgbmCandidate`: `fit_lgbm_frame`으로 학습해 트리 수 선택까지 같은 절차, 고른 트리 수는 `backtest_fits.csv`의 `n_iter`). 이미 학습된 모델(`ModelRegistry`, 예: 커밋 pkl)은 `RegistryForecaster(name, registry, trained_through)`로 넣습니다(기준선 항목은 평가 행의 `y_now`·`y_snaive`). 다시 학습하지 않으며, `trained_through`(모델 학습 행의 마지막 원점월)를 주면 학습 라벨(`trained_through + h`)이 평가 첫 원점월보다 뒤인 창에서 멈춥니다. 모델 피처 버전이 `panel_version`(기본 현재 `FEATURE_VERSION`)과 다르거나 모델 피처 열이 평가 행에 없으면 `FeatureVersionMismatch`로 멈춥니다. v1 커밋 pkl을 커밋 패널로 재현할 때는 `panel_version=panel_feature_version(패널 경로)`(메타가 없으면 `v1`)를 넘깁니다.
 - `forecast_table` — 원점월별 예측 테이블(`TABLE_COLS`): `model`, `kpi`, `target_col`, `horizon`, `train_end`, `segment_id`, `month`(원점월 t), `target_month`(t+h), `y_now`·`y_true`·`y_pred`(원 척도), `*_t`(학습 대상 척도), `cc_now`, `cc_true`. 경보·추천 백테스트도 이 표에서 시작합니다.
 - `score_table` — 창별(`model, kpi, horizon, train_end`)·통합(`model, kpi, horizon`) 지표 블록, 긴 형식(`subset` = `all`/`obs`/`pos`).
-- `select_models` — KPI × horizon마다 통합 WAPE가 가장 낮은 기준선을 기준(`ref_model`)으로 두고, 학습 모델은 통합 WAPE가 기준보다 낮고 공통 창의 과반에서 기준보다 낮을 때만 `eligible`. `chosen`은 eligible 중 통합 WAPE가 가장 낮은 모델, 없으면 기준입니다.
-- 출력: `backtest_windows.csv`, `backtest_pooled.csv`, `backtest_selection.csv`, `backtest_fits.csv`(학습·평가 행 수와 월 범위), `backtest_config.json`, `backtest_summary.json`(설정, 부분집합별 통합 지표, 전체 행 창별 지표, 선택표. 루트 `.gitignore`가 CSV를 무시하므로 커밋할 결과는 이 파일), `--save_predictions`면 `backtest_predictions.parquet`.
+- `select_models` — KPI × horizon마다 통합 WAPE가 가장 낮은 기준선을 기준(`ref_model`)으로 두고, 학습 모델 중 통합 WAPE가 가장 낮은 하나(`best_learned`)만 심사합니다. 그 모델의 통합 WAPE가 기준보다 낮고 공통 창의 과반(4개 창이면 3개 이상)에서 기준보다 낮으면 `eligible`·`chosen`, 아니면 기준이 `chosen`입니다(둘째 학습 모델로 내려가지 않음).
+- 출력: `backtest_windows.csv`, `backtest_pooled.csv`, `backtest_selection.csv`, `backtest_fits.csv`(학습·평가 행 수와 월 범위), `backtest_config.json`, `backtest_summary.json`(설정, 부분집합별 통합 지표, 전체 행 창별 지표, 선택표. 루트 `.gitignore`가 CSV를 무시하므로 커밋할 결과는 이 파일), `--save_predictions`면 `backtest_predictions.parquet`. `scripts/backtest_models.py`는 여기에 `model_selection.csv`(선택표 + 통합 근거 지표, `registry_type`·`target_mode`), `rolling_metrics.csv`(창별 + 통합 행 `train_end=pooled`), `--registry_json`을 주면 그 경로에 `model_registry.json`(운영 선택표는 `--registry_json outputs/models/model_registry.json`. 주지 않으면 쓰지 않으므로 일부 KPI·후보만 도는 실행이 운영 선택표를 덮지 않음)을 더 씁니다. 기본 후보는 다섯 가지(`models.selection.DEFAULT_CANDIDATES`), `--n_jobs`·`--n_estimators`로 LightGBM 설정을 바꿉니다.
 
 ## 실행 기록과 버전
 
-- `run_manifest.json`(out_dir): `run_id`, 시각, `status`(`ok` / `ok_with_warnings` / `failed`), 인자, 입력 파일 크기·sha256, 패널 버전·크기·기간, 읽거나 학습한 모델, 이번 실행이 만든 파일(`outputs`), 실패한 단계(`warnings`), `stale_outputs`(out_dir에 남은 이전 실행 산출물), 라이브러리 버전, git 커밋. 대시보드·PDF처럼 실패해도 넘어가는 단계는 `manifest.soft("단계")`로 감싸고, `--strict`면 멈춥니다. 출력 단계는 디스크에 남은 파일이 아니라 이번 실행의 결과만 씁니다.
+- `run_manifest.json`(out_dir): `run_id`, 시각, `status`(`ok` / `ok_with_warnings` / `failed`), 인자, 입력 파일 크기·sha256, 패널 버전·크기·기간, 모델(`models`: 선택표 경로 `selection`, KPI_h별 `types`, 경보 대상 월 `alert_month`, 읽거나 학습한 pkl), 이번 실행이 만든 파일(`outputs`), 실패한 단계(`warnings`), `stale_outputs`(out_dir에 남은 이전 실행 산출물), 라이브러리 버전, git 커밋. 대시보드·PDF처럼 실패해도 넘어가는 단계는 `manifest.soft("단계")`로 감싸고, `--strict`면 멈춥니다. 출력 단계는 디스크에 남은 파일이 아니라 이번 실행의 결과만 씁니다.
 - `segment_panel.meta.json`: 패널과 함께 저장. `feature_version`, 생성 시각, 행·열 수, 기간, 라이브러리 버전, 실행 id.
 - 피처 버전: `imradar.features.version.FEATURE_VERSION`(현재 `v2`). v1은 발표 당시 커밋 패널·모델이고, v2에서 rolling을 세그먼트 안에서 계산하고, 변화 피처를 차분으로 바꾸고, `is_observed`를 추가하고, 위 '모델 피처'의 제외 목록을 넣었습니다. 커밋된 pkl은 v1이라 `--skip_train`으로는 멈추고 다시 학습해야 합니다. 같은 열 이름으로 값이 바뀌는 피처 수정을 하면 올립니다. 모델(`ForecastModel.feature_version`, 기본 `v1`)과 패널이 다르면 `run_mvp --skip_train`(이번 실행에서 만든 패널 기준)과 `evaluate_models.py`(패널 메타 기준, 메타가 없으면 `v1`)가 멈춥니다. 버전이 같아도 모델 피처 열(`feature_cols`)이 패널에 없으면(예: 외부지표로 학습한 모델을 외부지표 없는 패널에 씀) 같은 오류로 멈춥니다. 백테스트의 `RegistryForecaster`도 같은 검사를 합니다. `scripts/backtest_models.py`는 학습 후보가 있으면, 패널 메타의 피처 버전이 현재와 다를 때(메타가 없으면 `v1`) `run_mvp --panel_path`와 같은 경로(`load_base_panel` → `build_feature_panel`)로 피처를 다시 만들어 넘깁니다. 기준선만 돌릴 때는 학습 대상 열만 읽습니다.
 - 골든 테스트(slow)는 커밋 패널의 기초 열로 패널을 다시 만들어 비교합니다. 패널과 코드의 피처 버전이 같으면 모든 열이 커밋 값과 같아야 합니다. 커밋 패널이 v1이면(현재) v2 패널을 만들어, 정의가 바뀌지 않은 열은 커밋 값과 같고 rolling·변화 피처는 기초 열에서 직접 계산한 새 정의와 같으며 `is_observed`는 `기준년월` 값이 있는 달과 같은지 확인합니다. 원천 경로 행 순서(`load_base_panel(..., legacy_order=True)`)와 운영 순서(`(segment_id, month)` 정렬)의 결과가 같은지도 봅니다. v1 패널은 `is_observed`가 없어 `load_base_panel`이 같은 정의로 되살립니다.

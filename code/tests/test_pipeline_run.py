@@ -9,9 +9,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-import imradar.pipelines.mvp as mvp
 import imradar.pipelines.render as render
 from imradar.features.version import FEATURE_VERSION, FeatureVersionMismatch
+from imradar.models.selection import fixed_selection
 from imradar.pipelines.manifest import MANIFEST_NAME, StepFailed
 from imradar.pipelines.mvp import MvpOptions, run_mvp
 
@@ -31,6 +31,18 @@ def _manifest(out_dir) -> dict:
     return json.loads((Path(out_dir) / MANIFEST_NAME).read_text(encoding="utf-8"))
 
 
+# 모든 타입이 섞인 선택표: 학습 모델 6항목(eval·prod 12개 + h=1 as-of 4개 = pkl 16개), 나머지는 기준선
+SELECTION = {
+    **{("예금총잔액", h): "persistence" for h in (1, 2)}, ("예금총잔액", 3): "seasonal_naive",
+    **{("대출총잔액", h): "persistence" for h in (1, 2, 3)},
+    ("카드총사용", 1): "lgbm_delta_log", ("카드총사용", 2): "lgbm_level_log", ("카드총사용", 3): "seasonal_naive",
+    ("디지털거래금액", 1): "lgbm_delta_raw_l1", **{("디지털거래금액", h): "seasonal_naive" for h in (2, 3)},
+    ("순유입", 1): "lgbm_delta_raw_l1", **{("순유입", h): "seasonal_naive" for h in (2, 3)},
+    ("FX총액", 1): "lgbm_level_log", ("FX총액", 2): "persistence", ("FX총액", 3): "lgbm_delta_log",
+}
+N_TRAINED = 16
+
+
 def _raw_run(tmp_path_factory, name, external: bool, make_raw, write_daily):
     base = tmp_path_factory.mktemp(name)
     raw_csv = base / "raw.csv"
@@ -40,8 +52,11 @@ def _raw_run(tmp_path_factory, name, external: bool, make_raw, write_daily):
         ext_dir = base / "ext"
         ext_dir.mkdir()
         write_daily(ext_dir)
+    sel = base / "model_registry.json"
+    sel.write_text(json.dumps(fixed_selection(SELECTION), ensure_ascii=False), encoding="utf-8")
     out_dir = base / "out"
-    res = run_mvp(MvpOptions(raw_csv=str(raw_csv), external_dir=str(ext_dir) if ext_dir else None, out_dir=str(out_dir)))
+    res = run_mvp(MvpOptions(raw_csv=str(raw_csv), external_dir=str(ext_dir) if ext_dir else None, out_dir=str(out_dir),
+                             model_selection=str(sel)))
     return out_dir, res
 
 
@@ -74,19 +89,27 @@ def test_raw_run_writes_manifest_and_panel_meta(raw_ext_run):
     outputs = set(m["outputs"])
     assert {"segment_panel.parquet", "watchlist_alerts.csv", "fx_segment_scores.csv",
             "dashboard/00_executive_summary.html", "dashboard/05_fx_radar.html"} <= outputs
-    assert len(m["models"]["trained"]) == 18 and m["models"]["loaded"] == []
+    assert len(m["models"]["trained"]) == N_TRAINED and m["models"]["loaded"] == []
+    assert {p.split("/")[1] for p in m["models"]["trained"]} == {"eval", "asof", "prod"}
+    assert "models/model_registry.json" in outputs
+    assert m["models"]["types"]["예금총잔액_h1"] == "naive" and m["models"]["types"]["카드총사용_h1"] == "lgbm_delta_log"
+    assert m["models"]["alert_month"] == res.month.strftime("%Y-%m")
+    # 다음 달 예측: 긴 형식, 당월 관측 세그먼트만, horizon은 열
+    fc = pd.read_csv(Path(out_dir) / "forecasts" / "segment_forecasts_next.csv")
+    assert fc.columns.tolist() == ["segment_id", "base_month", "target_month", "horizon", "kpi", "pred", "model_type"]
+    panel = res.features.panel_fe
+    observed = set(panel.loc[(panel.month == res.month) & (panel.is_observed == 1), "segment_id"])
+    assert set(fc["segment_id"]) == observed
+    assert not fc.duplicated(["segment_id", "kpi", "horizon"]).any()
+    types = fc.drop_duplicates(["kpi", "horizon"]).set_index(["kpi", "horizon"])["model_type"]
+    assert types[("예금총잔액", 1)] == "naive" and types[("디지털거래금액", 1)] == "lgbm_delta_raw_l1"
     assert m["stale_outputs"] == []
     assert res.fx is not None and res.fx.regime.source == "external"
     assert (Path(out_dir) / "segment_panel.meta.json").exists()
 
 
-def test_panel_mode_reproduces_raw_mode_outputs(raw_ext_run, tmp_path, monkeypatch):
+def test_panel_mode_reproduces_raw_mode_outputs(raw_ext_run, tmp_path):
     raw_out, raw_res = raw_ext_run
-
-    def _no_dl(*a, **k):
-        raise AssertionError("패널 모드에서는 딥러닝 예측을 읽지 않는다")
-
-    monkeypatch.setattr(mvp, "load_dl_predictions", _no_dl)
     res = run_mvp(_panel_opts(raw_out, tmp_path))
 
     pd.testing.assert_frame_equal(res.features.panel_fe, raw_res.features.panel_fe, check_exact=True)
@@ -95,7 +118,7 @@ def test_panel_mode_reproduces_raw_mode_outputs(raw_ext_run, tmp_path, monkeypat
 
     m = _manifest(tmp_path)
     assert m["status"] == "ok" and m["input"]["mode"] == "panel"
-    assert len(m["models"]["loaded"]) == 18 and m["models"]["trained"] == []
+    assert len(m["models"]["loaded"]) == N_TRAINED and m["models"]["trained"] == []
     # 외부 일별 파일이 없으면 패널 월별 환율로 FX 레이더를 만든다
     assert res.fx is not None and res.fx.regime.source == "panel"
     assert res.fx.regime.fx_monthly["month"].max() == res.month
@@ -167,13 +190,13 @@ def test_skip_train_rejects_models_from_other_feature_version(raw_plain_run, tmp
     raw_out, _ = raw_plain_run
     models = tmp_path / "models"
     shutil.copytree(raw_out / "models", models)
-    victim = models / "lgbm_대출총잔액_h2.pkl"
+    victim = models / "prod" / "lgbm_카드총사용_h2.pkl"
     fm = pickle.loads(victim.read_bytes())
     fm.feature_version = "v0-test"
     victim.write_bytes(pickle.dumps(fm))
     opts = _panel_opts(raw_out, tmp_path / "out")
     opts.model_dir = str(models)
-    with pytest.raises(FeatureVersionMismatch, match="lgbm_대출총잔액_h2.pkl"):
+    with pytest.raises(FeatureVersionMismatch, match="lgbm_카드총사용_h2.pkl"):
         run_mvp(opts)
 
 
@@ -192,6 +215,10 @@ def test_cli_requires_exactly_one_input():
         parser.parse_args(["--raw_csv", "a.csv", "--panel_path", "p.parquet"])
     args = parser.parse_args(["--panel_path", "p.parquet", "--skip_train", "--model_dir", "m", "--strict"])
     assert args.panel_path == "p.parquet" and args.raw_csv is None and args.strict and args.model_dir == "m"
+    # 앙상블·auto 전략과 딥러닝 대체 옵션은 없앴다
+    for gone in (["--model_strategy", "ensemble"], ["--prefer_dl_when_close"], ["--ensemble_tune"]):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["--panel_path", "p.parquet", *gone])
 
 
 def test_cli_panel_mode_runs_end_to_end(raw_plain_run, tmp_path):
@@ -218,17 +245,26 @@ def test_skip_train_rejects_models_whose_features_are_missing_from_panel(raw_pla
     assert _manifest(tmp_path / "out")["status"] == "failed"
 
 
-def test_skip_train_ensemble_without_saved_ensemble_falls_back_to_lgbm(raw_plain_run, monkeypatch, cfg):
-    # 저장된 앙상블이 없으면 앞 KPI의 앙상블을 등록하거나 NameError를 내지 않고 LightGBM을 읽는다
-    import imradar.pipelines.forecasting as forecasting
+def test_alerts_use_out_of_sample_asof_models_and_forecasts_use_prod(raw_plain_run, tmp_path, monkeypatch):
+    """경보는 대상 월 라벨을 보지 않은 as-of 레지스트리, 다음 달 예측은 운영 레지스트리를 쓴다(객체 동일성)."""
+    import imradar.pipelines.mvp as mvp
 
-    raw_out, raw_res = raw_plain_run
-    monkeypatch.setattr(forecasting, "ENSEMBLE_DEPS_AVAILABLE", True)
-    tr = forecasting.train_models(
-        raw_res.features.panel_fe, raw_res.features.model_targets, cfg,
-        save_dir=str(raw_out / "unused"), load_dir=str(raw_out / "models"), skip_train=True, strategy="ensemble",
-    )
-    assert tr.strategy == "ensemble"
-    assert len(tr.registry) == len(raw_res.features.model_targets) * len(cfg.horizons)
-    assert {e["type"] for e in tr.registry.values()} == {"lgbm"}
-    assert len(tr.loaded) == len(tr.registry)
+    raw_out, _ = raw_plain_run
+    seen = {}
+    real_alerts, real_next = mvp.score_alerts_for_month, mvp.predict_next
+
+    def spy_alerts(panel_fe, registry, *a, **k):
+        seen["alerts"] = registry
+        return real_alerts(panel_fe, registry, *a, **k)
+
+    def spy_next(panel_fe, registry, *a, **k):
+        seen["next"] = registry
+        return real_next(panel_fe, registry, *a, **k)
+
+    monkeypatch.setattr(mvp, "score_alerts_for_month", spy_alerts)
+    monkeypatch.setattr(mvp, "predict_next", spy_next)
+    res = run_mvp(_panel_opts(raw_out, tmp_path))
+    assert seen["alerts"] is res.train.asof and seen["next"] is res.train.prod
+    card = res.train.asof[("카드총사용", 1)]["model"]
+    assert pd.Timestamp(card.label_end) < res.month
+    assert res.train.prod[("카드총사용", 1)]["model"].label_end == res.month.strftime("%Y-%m")
