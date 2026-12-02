@@ -120,6 +120,24 @@ def feature_columns(
     ]
 
 
+def predict_by_origin(
+    predict: Callable[[pd.DataFrame], np.ndarray], frame: pd.DataFrame, time_col: str = "month", name: str = "predict"
+) -> np.ndarray:
+    """원점월마다 따로 predict를 불러 frame 행 순서대로 모은다.
+
+    여러 원점월을 한 번에 넘기면 뒤 원점월 행의 현재값(앞 원점의 t+h 실적)이 예측 입력에 섞인다.
+    """
+    out = np.full(len(frame), np.nan)
+    months = frame[time_col].to_numpy()
+    for m in np.unique(months):
+        idx = np.flatnonzero(months == m)
+        pred = np.asarray(predict(frame.iloc[idx]), dtype="float64").ravel()
+        if len(pred) != len(idx):
+            raise ValueError(f"{name}: 예측 {len(pred)}개, 평가 행 {len(idx)}개({pd.Timestamp(m):%Y-%m})")
+        out[idx] = pred
+    return out
+
+
 def score_frame(frame: pd.DataFrame, y_pred, target_col: str, seasonal: bool = True) -> Dict[str, float]:
     """target_frame 행과 예측(학습 대상 척도)으로 전체·관측·양수→양수 행 지표 블록을 만든다."""
     has_cc = bool(frame["cc_now"].notna().any()) if len(frame) else False
@@ -145,7 +163,7 @@ def evaluate_predictions(
     group_col: str = "segment_id",
 ) -> Dict[str, float]:
     """원점월 t가 [test_start, test_end]인 평가 행에 predict(행 → 학습 대상 척도 예측)를 적용해 지표를 낸다.
-    predict에는 LABEL_COLS를 뺀 행을 넘긴다."""
+    predict에는 LABEL_COLS를 뺀 행을 원점월 하나씩 넘긴다."""
     frame = target_frame(panel, target_col, horizon, time_col, group_col)
     mask = np.ones(len(frame), dtype=bool)
     if test_start_month is not None:
@@ -154,5 +172,5 @@ def evaluate_predictions(
         mask &= (frame[time_col] <= test_end_month).to_numpy()
     test = frame.loc[mask]
     test_in = test.drop(columns=list(LABEL_COLS))
-    y_pred = np.asarray(predict(test_in), dtype="float64") if len(test) else np.array([], dtype="float64")
+    y_pred = predict_by_origin(predict, test_in, time_col)
     return score_frame(test, y_pred, target_col)

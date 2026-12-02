@@ -105,13 +105,17 @@ def test_forecast_table_windows_are_disjoint_and_training_precedes_evaluation(ta
     rec = _Recorder()
     cuts = ["2023-03", "2023-06"]
     table = forecast_table(target_panel, [rec], horizons=(1, 2, 3), train_ends=cuts, window=3)
-    assert len(rec.calls) == 2 * 3 * 2
-    for _task, label_max, test_min, test_max, cols in rec.calls:
-        cut = test_min - pd.offsets.MonthBegin(1)
+    # 원점월마다 따로 예측한다(KPI 2 × horizon 3 × 학습 종료 2 × 원점월 3)
+    assert len(rec.calls) == 2 * 3 * 2 * 3
+    first_origin = {}
+    for task, label_max, test_min, test_max, cols in rec.calls:
+        assert test_min == test_max  # 한 번에 원점월 하나: 뒤 원점월의 y_now(=앞 원점의 라벨)가 보이지 않는다
+        first_origin.setdefault((task, label_max), test_min)
+        cut = first_origin[(task, label_max)] - pd.offsets.MonthBegin(1)
         assert cut in (M("2023-03-01"), M("2023-06-01"))
-        assert label_max <= test_min  # 라벨 <= 원점 + 1개월
+        assert label_max <= cut + pd.offsets.MonthBegin(1)  # 라벨 <= 학습 종료 + 1개월
         assert test_max <= cut + pd.offsets.MonthBegin(3)
-        assert not (set(LABEL_COLS) & cols)  # 예측 입력에 미래 값이 없다
+        assert not (set(LABEL_COLS) & cols)  # 예측 입력에 라벨 열이 없다
     key = ["model", "kpi", "horizon", "segment_id", "month"]
     assert not table.duplicated(key).any()
     by_cut = table.groupby("train_end")["month"].agg(["min", "max"])
@@ -121,6 +125,25 @@ def test_forecast_table_windows_are_disjoint_and_training_precedes_evaluation(ta
     row = table[(table.kpi == "예금총잔액") & (table.horizon == 2)].iloc[0]
     assert row.target_month == row.month + pd.offsets.MonthBegin(2)
     assert row.y_true == pytest.approx(_val(target_panel, row.segment_id, row.target_month, "예금총잔액"))
+
+
+def test_candidate_cannot_read_later_origin_rows(target_panel):
+    """같은 세그먼트의 t+h 원점 행을 찾아 그 y_now를 내는 후보는 미래 값을 볼 수 없어 지속성과 같아야 한다."""
+
+    def peek(train, frame, task):
+        nxt = frame[["segment_id", "month", "y_now"]].copy()
+        nxt["month"] = nxt["month"] - pd.DateOffset(months=task.horizon)
+        got = frame[["segment_id", "month"]].merge(nxt, on=["segment_id", "month"], how="left")["y_now"]
+        return got.fillna(frame["y_now"].reset_index(drop=True)).to_numpy()
+
+    table = forecast_table(target_panel, [Persistence(), FunctionForecaster("peek", peek)],
+                           horizons=(1,), train_ends=["2023-06"], window=3)
+    got = table[table.model == "peek"].reset_index(drop=True)
+    want = table[table.model == "persistence"].reset_index(drop=True)
+    np.testing.assert_array_equal(got["y_pred_t"], want["y_pred_t"])
+    short = FunctionForecaster("short", lambda train, frame, task: frame["y_now"].to_numpy()[:-1])
+    with pytest.raises(ValueError, match="short: 예측"):
+        forecast_table(target_panel, [short], horizons=(1,), train_ends=["2023-06"], window=3)
 
 
 def test_backtest_scores_baselines_and_raw_scale_candidates(target_panel):

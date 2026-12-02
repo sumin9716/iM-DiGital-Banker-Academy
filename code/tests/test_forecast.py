@@ -74,6 +74,19 @@ def test_evaluate_predictions_hides_label_columns_from_predict(target_panel):
     assert {"y_now", "y_snaive", "label_month"} <= seen[0]
 
 
+def test_evaluate_predictions_predicts_one_origin_month_at_a_time(target_panel):
+    months = []
+
+    def predict(frame):
+        months.append(sorted(frame["month"].unique()))
+        return frame["log1p_예금총잔액"].to_numpy()
+
+    m = evaluate_predictions(target_panel, "log1p_예금총잔액", 1, predict, test_start_month=M("2024-01-01"))
+    # 2024-01~05 원점 5개, 호출마다 원점월 하나(뒤 원점월 행의 현재값이 앞 원점의 라벨이므로)
+    assert [len(x) for x in months] == [1] * 5
+    assert m["skill"] == pytest.approx(0.0)
+
+
 def test_evaluate_forecast_empty_window(target_panel):
     m = evaluate_forecast(target_panel, _stub("log1p_예금총잔액"), test_start_month=M("2030-01-01"))
     assert m["n"] == 0

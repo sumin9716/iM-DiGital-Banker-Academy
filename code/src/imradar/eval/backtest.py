@@ -3,7 +3,7 @@
 학습 종료월(train_end)마다 후보 예측기를 학습하고, 그 직후 window개월을 원점월 t로 평가한다.
 - 엠바고: 학습 행은 원점월 <= train_end 이고 라벨 월(t+h) <= train_end + 1개월. h=1이면 원점월 <= train_end와 같다.
 - 예측기: name, fit(train, task), predict(frame, task) -> 학습 대상 척도 예측(output_scale="raw"면 원 척도).
-  train/frame은 target_frame 행(패널 열 + HARNESS_COLS)이고, frame에서는 LABEL_COLS를 뺀다.
+  train/frame은 target_frame 행(패널 열 + HARNESS_COLS)이고, frame은 LABEL_COLS를 뺀 원점월 하나의 행이다.
   함수 fn(train, frame, task)는 FunctionForecaster로, 이미 학습된 모델 레지스트리는 RegistryForecaster로 감싼다.
 - 기준선(지속성·계절 나이브)도 같은 후보로 넣어 KPI × horizon별 선택에서 뽑힐 수 있다.
 
@@ -27,6 +27,7 @@ from imradar.eval.frames import (
     LABEL_COLS,
     Task,
     default_tasks,
+    predict_by_origin,
     shift_months,
     target_frame,
     to_month,
@@ -192,9 +193,7 @@ def forecast_table(
             test_in = test.drop(columns=list(LABEL_COLS))
             for c in cands:
                 c.fit(train, task)
-                pred = np.asarray(c.predict(test_in, task), dtype="float64").ravel()
-                if len(pred) != len(test):
-                    raise ValueError(f"{c.name}: 예측 {len(pred)}개, 평가 행 {len(test)}개")
+                pred = predict_by_origin(lambda d, c=c, t=task: c.predict(d, t), test_in, time_col, name=c.name)
                 if getattr(c, "output_scale", "target") == "raw":
                     pred = task.transform(pred)
                 parts.append(_table_rows(test, pred, task, c.name, cut, time_col, group_col))
