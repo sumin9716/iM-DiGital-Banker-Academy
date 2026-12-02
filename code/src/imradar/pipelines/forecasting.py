@@ -16,7 +16,6 @@ import pandas as pd
 
 from imradar.config import RadarConfig
 from imradar.features.kpi import inverse_target_transform
-from imradar.features.lags import add_lag_features
 from imradar.features.version import FEATURE_VERSION, check_model_feature_cols, check_model_feature_version
 from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast, predict_with_model, train_lgbm_forecast
 from imradar.utils import month_add
@@ -130,95 +129,6 @@ def train_models(
     return TrainResult(registry=registry, metrics=metrics, loaded=loaded, trained=trained)
 
 
-def _build_latest_sequences(
-    panel: pd.DataFrame,
-    feature_cols: List[str],
-    seq_len: int,
-    group_col: str = "segment_id",
-    time_col: str = "month",
-) -> Tuple[np.ndarray, List[str]]:
-    panel_sorted = panel.sort_values([group_col, time_col])
-    sequences = []
-    seg_ids = []
-    for seg_id, group in panel_sorted.groupby(group_col):
-        group = group.sort_values(time_col)
-        if len(group) < seq_len:
-            continue
-        x = group.tail(seq_len)[feature_cols].fillna(0.0).values
-        sequences.append(x)
-        seg_ids.append(seg_id)
-    if not sequences:
-        return np.zeros((0, seq_len, len(feature_cols))), []
-    return np.stack(sequences, axis=0), seg_ids
-
-
-def load_dl_predictions(
-    panel_kpi: pd.DataFrame,
-    model_targets: Dict[str, str],
-    cfg: RadarConfig,
-    dl_dir: str,
-) -> Tuple[Dict[str, Dict[str, float]], Dict[str, str]]:
-    """outputs/deep_learning의 아티팩트가 있으면 KPI별 1개월 딥러닝 예측(세그먼트 → 원 단위 값)을 만든다."""
-    dl_pred_maps: Dict[str, Dict[str, float]] = {}
-    dl_model_names: Dict[str, str] = {}
-    for kpi in model_targets.keys():
-        artifacts_path = os.path.join(dl_dir, f"deep_learning_artifacts_{kpi}.pkl")
-        if not os.path.exists(artifacts_path) and kpi == "순유입":
-            artifacts_path = os.path.join(dl_dir, "deep_learning_artifacts.pkl")
-        if not os.path.exists(artifacts_path):
-            continue
-        try:
-            dl_artifacts = _load_pickle(artifacts_path)
-        except Exception:
-            continue
-        if dl_artifacts is None:
-            continue
-        try:
-            import torch
-            from scripts.deep_learning_models import LSTMModel, TemporalFusionTransformer, TransformerModel
-
-            feature_cols = dl_artifacts["feature_cols"]
-            seq_len = int(dl_artifacts["seq_len"])
-            model_name = str(dl_artifacts.get("best_model", "TFT"))
-            model_params = dl_artifacts.get("model_params", {}).get(model_name, {})
-
-            panel_dl = panel_kpi.copy()
-            kpi_cols = [k for k in cfg.kpi_defs.keys() if k in panel_dl.columns]
-            panel_dl = add_lag_features(panel_dl, group_col="segment_id", time_col="month", value_cols=kpi_cols)
-            for c in feature_cols:
-                if c not in panel_dl.columns:
-                    panel_dl[c] = 0.0
-
-            X_scaled = dl_artifacts["scaler_X"].transform(panel_dl[feature_cols].fillna(0.0))
-            panel_dl_scaled = panel_dl.copy()
-            panel_dl_scaled[feature_cols] = X_scaled
-
-            X_seq, seg_ids = _build_latest_sequences(panel_dl_scaled, feature_cols, seq_len)
-            if len(seg_ids) > 0:
-                model_path = os.path.join(dl_dir, f"{model_name.lower()}_model_{kpi}.pt")
-                if not os.path.exists(model_path) and kpi == "순유입":
-                    model_path = os.path.join(dl_dir, f"{model_name.lower()}_model.pt")
-                if model_name == "LSTM":
-                    model = LSTMModel(**model_params)
-                elif model_name == "Transformer":
-                    model = TransformerModel(**model_params)
-                else:
-                    model = TemporalFusionTransformer(**model_params)
-
-                if os.path.exists(model_path):
-                    model.load_state_dict(torch.load(model_path, map_location="cpu"))
-                    model.eval()
-                    with torch.no_grad():
-                        preds_scaled = model(torch.FloatTensor(X_seq)).cpu().numpy().reshape(-1, 1)
-                    preds = dl_artifacts["scaler_y"].inverse_transform(preds_scaled).flatten()
-                    dl_pred_maps[kpi] = dict(zip(seg_ids, preds))
-                    dl_model_names[kpi] = model_name
-                    print(f"  └─ {kpi} DL 예측 준비: {model_name} ({len(seg_ids)} segments)")
-        except Exception as e:
-            print(f"  └─ {kpi} DL 예측 로드 실패 (ML 사용): {e}")
-    return dl_pred_maps, dl_model_names
-
-
 def predict_next(
     panel_fe: pd.DataFrame,
     registry: ModelRegistry,
@@ -226,13 +136,11 @@ def predict_next(
     cfg: RadarConfig,
     *,
     segment_meta: pd.DataFrame,
-    dl_pred_maps: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> pd.DataFrame:
     """패널 마지막 달 행으로 다음 1~3개월을 예측한다.
 
     반환: segment_id, pred_month, KPI별 원 단위 예측 열(KPI 이름). pred_month마다 세그먼트 한 행.
     """
-    dl_pred_maps = dl_pred_maps or {}
 
     # 세그먼트별 최근 6개월 평균(원 단위). 예측 보정에 쓴다.
     scale_factors = {}
@@ -253,13 +161,6 @@ def predict_next(
                 continue
             y_hat = predict_model(model_entry, latest_rows)
             y_raw = inverse_target_transform(kpi, y_hat)
-
-            # 순유입 등: 딥러닝 1개월 예측이 있으면 그 값을 쓴다
-            if h == 1 and kpi in dl_pred_maps:
-                if kpi == "순유입":
-                    seg_ids = latest_rows["segment_id"].values
-                    dl_map = dl_pred_maps.get(kpi, {})
-                    y_raw = np.array([dl_map.get(seg_id, y_raw[i]) for i, seg_id in enumerate(seg_ids)])
 
             # 스케일 보정: 예측값이 최근 평균 대비 너무 작거나 크면 보정
             if kpi in scale_factors:

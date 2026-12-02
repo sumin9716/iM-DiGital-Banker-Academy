@@ -18,7 +18,6 @@ def main() -> None:
     parser.add_argument("--raw_csv", required=True)
     parser.add_argument("--external_dir", required=True)
     parser.add_argument("--use_external", action="store_true")
-    parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--omp_threads", type=int, default=1)
     args = parser.parse_args()
 
@@ -29,22 +28,7 @@ def main() -> None:
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
     print(f"Run ID: {run_id}")
 
-    # 1) Deep learning retrain (순유입)
-    _run(
-        [
-            sys.executable,
-            str(repo_root / "scripts" / "deep_learning_models.py"),
-            "--raw_csv",
-            args.raw_csv,
-            "--external_dir",
-            args.external_dir,
-            "--epochs",
-            str(args.epochs),
-        ],
-        env=env,
-    )
-
-    # 2) Main pipeline
+    # 1) Main pipeline
     cmd = [
         sys.executable,
         str(repo_root / "scripts" / "run_mvp.py"),
@@ -60,7 +44,7 @@ def main() -> None:
 
     _run(cmd, env=env)
 
-    # 3) Model evaluation (refresh selection CSV)
+    # 2) Model evaluation
     _run(
         [
             sys.executable,
@@ -75,7 +59,7 @@ def main() -> None:
         env=env,
     )
 
-    # 4) Monitoring report
+    # 3) Monitoring report
     _run(
         [
             sys.executable,

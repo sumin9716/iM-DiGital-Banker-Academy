@@ -9,7 +9,6 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-import imradar.pipelines.mvp as mvp
 import imradar.pipelines.render as render
 from imradar.features.version import FEATURE_VERSION, FeatureVersionMismatch
 from imradar.pipelines.manifest import MANIFEST_NAME, StepFailed
@@ -80,13 +79,8 @@ def test_raw_run_writes_manifest_and_panel_meta(raw_ext_run):
     assert (Path(out_dir) / "segment_panel.meta.json").exists()
 
 
-def test_panel_mode_reproduces_raw_mode_outputs(raw_ext_run, tmp_path, monkeypatch):
+def test_panel_mode_reproduces_raw_mode_outputs(raw_ext_run, tmp_path):
     raw_out, raw_res = raw_ext_run
-
-    def _no_dl(*a, **k):
-        raise AssertionError("패널 모드에서는 딥러닝 예측을 읽지 않는다")
-
-    monkeypatch.setattr(mvp, "load_dl_predictions", _no_dl)
     res = run_mvp(_panel_opts(raw_out, tmp_path))
 
     pd.testing.assert_frame_equal(res.features.panel_fe, raw_res.features.panel_fe, check_exact=True)

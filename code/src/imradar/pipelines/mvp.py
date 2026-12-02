@@ -24,7 +24,7 @@ from imradar.pipelines.build_panel import (
     build_feature_panel,
     resolve_external_dir,
 )
-from imradar.pipelines.forecasting import TrainResult, load_dl_predictions, predict_next, train_models
+from imradar.pipelines.forecasting import TrainResult, predict_next, train_models
 from imradar.pipelines.fx import FxResult, build_fx
 from imradar.pipelines.manifest import RunManifest
 from imradar.pipelines.render import RenderInputs, render_outputs
@@ -178,21 +178,12 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
     # [7] 다음 1~3개월 예측
     last_month = panel_fe["month"].max()
     print(f"[7/8] Forecast next horizons from last observed month={last_month.date()}")
-    if fp.source == "raw":
-        dl_pred_maps, _ = load_dl_predictions(
-            fp.panel_kpi, fp.model_targets, cfg, os.path.join(out_dir, "deep_learning")
-        )
-    else:
-        # 딥러닝 아티팩트는 원천 경로 피처로 만든 것이라 패널 모드에서는 쓰지 않는다
-        print("  └─ 패널 모드: 딥러닝 예측 건너뜀")
-        dl_pred_maps = {}
     fc = predict_next(
         panel_fe,
         tr.registry,
         fp.model_targets,
         cfg,
         segment_meta=fp.segment_meta,
-        dl_pred_maps=dl_pred_maps,
     )
     if not fc.empty:
         print(f"Saved next forecasts: {manifest.write_csv(fc, os.path.join('forecasts', 'segment_forecasts_next.csv'))}")
