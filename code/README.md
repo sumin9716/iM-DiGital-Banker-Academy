@@ -37,9 +37,13 @@ pip install -r requirements-lock.txt       # 산출물을 재현할 때: 검증�
 ```bash
 # 원본에서 시작
 python scripts/run_mvp.py --raw_csv <iMbank_data.csv.csv 경로> --external_dir <외부 데이터 폴더>
-# 커밋된 패널에서 시작(원본 불필요). 커밋된 모델을 쓰고 결과는 다른 폴더에
-python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --skip_train --model_dir outputs/models --out_dir <출력 폴더>
+# 커밋된 패널에서 시작(원본 불필요). 다시 학습하고 결과는 다른 폴더에
+python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --out_dir <출력 폴더>
+# 같은 피처 버전으로 학습한 모델이 있으면 불러오기만
+python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --skip_train --model_dir <모델 폴더> --out_dir <출력 폴더>
 ```
+
+커밋된 `outputs/models/*.pkl`은 발표 당시 피처(v1)로 학습한 모델이라 현재 코드(`FEATURE_VERSION` v2)에서 `--skip_train`으로 불러오면 버전 불일치로 멈춥니다.
 
 | 옵션 | 기본값 | 설명 |
 |------|--------|------|
@@ -108,7 +112,9 @@ src/imradar/
 │   └── external.py         # 거시 지표 로더와 패널 병합, 거시 lag 피처
 ├── features/
 │   ├── kpi.py              # KPI·파생 지표, 학습 대상 컬럼(TARGET_COLS)과 역변환
-│   ├── lags.py             # lag, rolling, 변화율 피처
+│   ├── lags.py             # lag, rolling, 변화(차분) 피처
+│   ├── eligibility.py      # 관측 여부·활동 상태(0 채움 행 구분)
+│   ├── selection.py        # 모델 피처에서 빼는 열
 │   └── version.py          # FEATURE_VERSION과 모델-패널 버전 검사
 ├── models/
 │   ├── forecast_lgbm.py    # LightGBM 학습·예측·평가 (ForecastModel)
