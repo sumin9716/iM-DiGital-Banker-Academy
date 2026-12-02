@@ -6,7 +6,8 @@ python scripts/backtest_models.py --out_dir <폴더> --registry_json <model_regi
 출력: backtest_windows.csv(창별), backtest_pooled.csv(창 통합), backtest_selection.csv(KPI × h 선택),
 backtest_fits.csv(학습·평가 행 범위, 학습 모델의 트리 수), backtest_config.json, backtest_summary.json(커밋용 요약),
 model_selection.csv(선택표 + 근거 지표), rolling_metrics.csv(창별·통합 지표),
---registry_json의 model_registry.json(학습 단계가 읽는 선택표, 빈 문자열이면 쓰지 않음),
+--registry_json을 주면 model_registry.json(학습 단계가 읽는 선택표. 운영 선택표는
+--registry_json outputs/models/model_registry.json, 일부 KPI·후보만 돌 때는 주지 않음),
 (--save_predictions) backtest_predictions.parquet
 기준선은 학습 대상 열만 읽는다. 학습 후보가 있으면 패널 메타의 피처 버전이 현재 FEATURE_VERSION과 다를 때
 (메타가 없으면 v1) 기초 열에서 피처를 다시 만든다(run_mvp --panel_path와 같은 경로).
@@ -68,8 +69,8 @@ def main(argv=None) -> None:
     ap.add_argument("--candidates", default=",".join(DEFAULT_CANDIDATES), help=f"후보: {', '.join(CANDIDATES)}")
     ap.add_argument("--metric", default="wape", help="선택 지표(낮을수록 좋음)")
     ap.add_argument("--save_predictions", action="store_true", help="원점월별 예측 테이블을 parquet로 저장")
-    ap.add_argument("--registry_json", default=str(REPO_ROOT / "outputs" / "models" / "model_registry.json"),
-                    help="모델 선택표(model_registry.json) 경로. 빈 문자열이면 쓰지 않음")
+    ap.add_argument("--registry_json", default=None,
+                    help="모델 선택표(model_registry.json)를 쓸 경로(운영: outputs/models/model_registry.json). 주지 않으면 쓰지 않음")
     ap.add_argument("--n_jobs", type=int, default=None, help="LightGBM 스레드 수(기본 설정값)")
     ap.add_argument("--n_estimators", type=int, default=None, help="LightGBM 최대 트리 수(기본 설정값)")
     args = ap.parse_args(argv)

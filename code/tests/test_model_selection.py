@@ -110,6 +110,20 @@ def _load_script():
     return mod
 
 
+def test_backtest_script_writes_model_registry_only_when_asked(target_panel, tmp_path, monkeypatch):
+    """선택표는 --registry_json을 줄 때만 쓴다. 일부 KPI·후보만 돈 실행이 운영 선택표(outputs/models)를 덮지 않게."""
+    mod = _load_script()
+    repo = tmp_path / "repo"
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+    panel_path = tmp_path / "panel.parquet"
+    target_panel.to_parquet(panel_path, index=False)
+    out = tmp_path / "bt"
+    mod.main(["--panel_path", str(panel_path), "--out_dir", str(out), "--train_ends", "202306", "--horizons", "1",
+              "--kpis", "예금총잔액", "--candidates", "persistence,seasonal_naive"])
+    assert (out / "model_selection.csv").exists()
+    assert not list(tmp_path.rglob("model_registry.json"))
+
+
 def test_backtest_script_compares_learned_candidates(make_synth_raw, cfg, tmp_path):
     from imradar.data.panel_store import BasePanel, save_feature_panel
     from imradar.data.preprocess import aggregate_to_segment_month, build_full_panel
