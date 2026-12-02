@@ -13,7 +13,7 @@ from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast, predi
 
 M = pd.Timestamp
 # 테스트용 작은 LightGBM(다른 작업과 CPU를 나눠 써도 금방 끝나도록)
-LIGHT = RadarConfig(lgbm_n_estimators=20, lgbm_num_leaves=7, lgbm_min_child_samples=5, lgbm_early_stopping_rounds=5)
+LIGHT = RadarConfig(lgbm_n_estimators=20, lgbm_num_leaves=7, lgbm_min_child_samples=5, lgbm_tree_checkpoints=(5, 10, 20))
 
 
 class _ColumnModel:
@@ -121,12 +121,6 @@ def test_train_lgbm_forecast_runs_without_external_columns(target_panel):
     raw = inverse_target_col(fm.kpi, pred)
     assert len(raw) == 6 and (raw >= 0).all()
     np.testing.assert_allclose(np.log1p(raw), np.maximum(pred, 0.0))
-
-
-def test_train_lgbm_cv_scores_have_no_smape(target_panel):
-    fm = train_lgbm_forecast(target_panel, kpi_col="log1p_예금총잔액", horizon=1, cfg=LIGHT,
-                             categorical_cols=LIGHT.segment_keys, use_cv=True, cv_folds=2)
-    assert set(fm.cv_scores) == {"mae", "rmse", "r2"}
 
 
 def test_train_lgbm_has_no_ineffective_subsample(target_panel):

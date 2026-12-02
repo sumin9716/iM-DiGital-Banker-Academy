@@ -222,7 +222,7 @@ def test_feature_columns_match_training_feature_rule(target_panel):
         f"{late}__lag1": months.dt.month.astype("float64") - 1,
     })
     fm = train_lgbm_forecast(panel, "log1p_예금총잔액", horizon=1, categorical_cols=cfg.segment_keys, cfg=cfg,
-                             use_early_stopping=False)
+                             select_trees=False)
     cols = feature_columns(target_frame(panel, "log1p_예금총잔액", 1), "log1p_예금총잔액", cfg.segment_keys)
     assert set(cols) == set(fm.feature_cols)
     assert not {cfg.month_col, late} & set(cols)

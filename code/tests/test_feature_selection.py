@@ -30,7 +30,7 @@ def _panel(n_seg: int = 6, n_month: int = 24) -> pd.DataFrame:
 
 def test_late_macro_same_month_values_are_not_features():
     cfg = RadarConfig(lgbm_n_estimators=5)
-    fm = train_lgbm_forecast(_panel(), "log1p_예금총잔액", horizon=1, cfg=cfg, use_early_stopping=False)
+    fm = train_lgbm_forecast(_panel(), "log1p_예금총잔액", horizon=1, cfg=cfg, select_trees=False)
     feats = set(fm.feature_cols)
     # 같은 달 값은 빼고 lag는 남긴다
     assert not {"export_amt", "housing_price_mom"} & feats

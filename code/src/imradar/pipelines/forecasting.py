@@ -68,7 +68,6 @@ def as_lgbm_forecast(model_entry: ModelEntry, kpi: str, horizon: int) -> Optiona
         model=em.models["lgbm"],
         feature_importance=em.feature_importance,
         cv_scores=None,
-        train_residual_std=em.train_residual_std,
         feature_version=getattr(em, "feature_version", ForecastModel.feature_version),
     )
 
