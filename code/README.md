@@ -64,10 +64,12 @@ python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --skip_trai
 pytest                                   # 단위 테스트 (합성 데이터)
 ruff check .                             # 정적 검사 (설정: ruff.toml)
 python scripts/evaluate_models.py        # outputs/models/*.pkl을 커밋된 패널로 재평가(지속성·계절 나이브 기준선 포함) → outputs/model_evaluation.csv (피처 버전이 다르면 멈춤)
-python scripts/backtest_models.py --out_dir <폴더>  # 롤링 원점 백테스트(학습 종료 2023-09·12, 2024-03·06, 각 직후 3개월)와 KPI × h 후보 선택 → backtest_*.csv
+python scripts/backtest_models.py --out_dir <폴더>  # 롤링 원점 백테스트(학습 종료 2023-09·12, 2024-03·06, 각 직후 3개월)와 KPI × h 후보 선택 → backtest_*.csv, backtest_summary.json
 python scripts/monitoring_report.py      # 마지막 달과 직전 6개월의 PSI 비교 → outputs/monitoring/
 python scripts/advanced_features.py      # XAI 대상 피처 목록, CI·시나리오 설정, 세그먼트 클러스터링 → outputs/advanced_features/
 ```
+
+평가 지표 정의와 평가 행은 [docs/PIPELINE.md](docs/PIPELINE.md)의 '평가와 백테스트'에 있습니다. 회귀 기준: 지금 커밋된 패널과 pkl로 `evaluate_models.py`를 돌리면 평가 원점 2024-01~11(h=1, 21,151행)에서 로그 R²가 예금 0.840, 대출 0.813, 카드 0.875, 디지털 0.813, 순유입 0.124, FX 0.829이고 같은 행의 지속성은 0.798, 0.777, 0.836, 0.751, −1.113, 0.742입니다. 원화 WAPE는 모델 0.546, 0.313, 0.478, 0.458, 0.942, 0.528, 지속성 0.202, 0.153, 0.437, 0.331, 0.531, 0.581입니다. 기준선 값은 `tests/test_eval_committed_panel.py`(slow)가 고정합니다.
 
 ### 그 밖의 스크립트
 
