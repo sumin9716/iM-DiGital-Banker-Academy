@@ -122,6 +122,9 @@ class RadarConfig:
     enhanced_liquidity_util_outflow_threshold: float = 0.40  # enhanced: 순유출이면 이 값 이상에서 발동
     liquidity_critical_util_threshold: float = 0.80  # enhanced: 긴급도 CRITICAL
     digital_onboard_threshold: float = 0.40
+    # FX 레이더(models.fx_regime): 점수 대상 최소 FX 금액(백만원)과 우선순위 등급 비율(A, B, C, D)
+    fx_min_amount: float = 1.0
+    fx_grade_shares: Tuple[float, float, float, float] = (0.2, 0.3, 0.3, 0.2)
     auto_transfer_threshold: float = 0.15
 
     # Feature Engineering
