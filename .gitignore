@@ -1,5 +1,7 @@
 ### Data Files ###
 *.csv
+# 백테스트 요약 표(작은 CSV)는 커밋한다
+!code/outputs/backtest/*.csv
 *.xlsx
 
 ### Presentation Files ###

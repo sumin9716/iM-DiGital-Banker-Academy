@@ -1,0 +1,535 @@
+{
+ "config": {
+  "panel_path": "outputs/segment_panel.parquet",
+  "alert_months": [
+   "2024-02",
+   "2024-09"
+  ],
+  "predictors": [
+   "selected"
+  ],
+  "baseline_basis": "mom = 같은 규칙을 y_pred = 전월 실적으로 적용",
+  "kpis": [
+   "예금총잔액",
+   "대출총잔액",
+   "카드총사용",
+   "디지털거래금액"
+  ],
+  "label_move": 0.2,
+  "label_horizon": 3,
+  "top_n": 50,
+  "floors": {
+   "예금총잔액": 100.0,
+   "대출총잔액": 100.0,
+   "카드총사용": 10.0,
+   "디지털거래금액": 100.0
+  },
+  "thresholds": {
+   "예금총잔액": [
+    -0.15,
+    0.3
+   ],
+   "대출총잔액": [
+    -0.2,
+    0.4
+   ],
+   "카드총사용": [
+    -0.25,
+    0.5
+   ],
+   "디지털거래금액": [
+    -0.2,
+    0.4
+   ]
+  },
+  "severity_ratios": [
+   1.5,
+   2.0,
+   3.0
+  ],
+  "fits": [
+   {
+    "model": "selected",
+    "train_end": "2023-12",
+    "first_month": "2024-02",
+    "last_month": "2024-04",
+    "rows": 22284
+   },
+   {
+    "model": "selected",
+    "train_end": "2024-03",
+    "first_month": "2024-05",
+    "last_month": "2024-07",
+    "rows": 22868
+   },
+   {
+    "model": "selected",
+    "train_end": "2024-06",
+    "first_month": "2024-08",
+    "last_month": "2024-09",
+    "rows": 15604
+   }
+  ],
+  "predictions": [
+   "selected_h1_predictions.parquet"
+  ]
+ },
+ "notes": [
+  "persistent 라벨은 당월 전월 대비 ±20% 이동을 조건으로 쓰므로 '이동 지속성 탐지'를 잰다. 전월 대비 변화가 작은 경보(모델만 낸 경보 등)는 정의상 사건이 될 수 없어 전월 대비 기준에 유리하다.",
+  "forward 라벨(직전 3개월 평균 → 이후 3개월 평균)은 당월 이동 조건이 없어 두 기준을 더 공정하게 비교한다.",
+  "라벨의 금액 하한(|이동 금액| >= KPI 하한)과 경보 실질성 하한(max(예측, 전월, 당월) >= KPI 하한)이 같은 값이다. 하한 미만 행은 정의상 사건이 될 수 없으므로, 하한으로 거른 만큼 정밀도가 기계적으로 오른다.",
+  "EMPTY(신규 공백)는 DROP·SPIKE 정밀도·재현율에 넣지 않고 따로 센다."
+ ],
+ "summary": [
+  {
+   "model": "selected",
+   "label": "persistent",
+   "n_months": 8,
+   "n_rows": 39048,
+   "n_alerts": 9596,
+   "alerts_per_month": 1199.5,
+   "alert_rate": 0.2457,
+   "n_events": 6776,
+   "event_rate": 0.1735,
+   "precision": 0.4981,
+   "recall": 0.7054,
+   "precision_drop": 0.4825,
+   "precision_spike": 0.5134,
+   "top50_precision": 0.7875
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "n_months": 8,
+   "n_rows": 39048,
+   "n_alerts": 9843,
+   "alerts_per_month": 1230.375,
+   "alert_rate": 0.2521,
+   "n_events": 6776,
+   "event_rate": 0.1735,
+   "precision": 0.5752,
+   "recall": 0.8356,
+   "precision_drop": 0.5603,
+   "precision_spike": 0.5918,
+   "top50_precision": 0.8
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "n_months": 8,
+   "n_rows": 39048,
+   "n_alerts": 9596,
+   "alerts_per_month": 1199.5,
+   "alert_rate": 0.2457,
+   "n_events": 12730,
+   "event_rate": 0.326,
+   "precision": 0.46,
+   "recall": 0.3467,
+   "precision_drop": 0.4652,
+   "precision_spike": 0.4549,
+   "top50_precision": 0.6725
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "n_months": 8,
+   "n_rows": 39048,
+   "n_alerts": 9843,
+   "alerts_per_month": 1230.375,
+   "alert_rate": 0.2521,
+   "n_events": 12730,
+   "event_rate": 0.326,
+   "precision": 0.4436,
+   "recall": 0.343,
+   "precision_drop": 0.431,
+   "precision_spike": 0.4575,
+   "top50_precision": 0.6675
+  }
+ ],
+ "severity": [
+  {
+   "model": "selected",
+   "label": "persistent",
+   "alert_type": "DROP",
+   "severity": "CRITICAL",
+   "n": 717,
+   "per_month": 89.625,
+   "precision": 0.7434
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "alert_type": "SPIKE",
+   "severity": "CRITICAL",
+   "n": 1478,
+   "per_month": 184.75,
+   "precision": 0.6488
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "alert_type": "DROP",
+   "severity": "HIGH",
+   "n": 795,
+   "per_month": 99.375,
+   "precision": 0.5937
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "alert_type": "SPIKE",
+   "severity": "HIGH",
+   "n": 1197,
+   "per_month": 149.625,
+   "precision": 0.4996
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "alert_type": "DROP",
+   "severity": "MEDIUM",
+   "n": 1416,
+   "per_month": 177.0,
+   "precision": 0.5007
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "alert_type": "SPIKE",
+   "severity": "MEDIUM",
+   "n": 1619,
+   "per_month": 202.375,
+   "precision": 0.4453
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "alert_type": "DROP",
+   "severity": "LOW",
+   "n": 1816,
+   "per_month": 227.0,
+   "precision": 0.3166
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "alert_type": "SPIKE",
+   "severity": "LOW",
+   "n": 558,
+   "per_month": 69.75,
+   "precision": 0.3817
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "alert_type": "DROP",
+   "severity": "CRITICAL",
+   "n": 973,
+   "per_month": 121.625,
+   "precision": 0.8171
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "alert_type": "SPIKE",
+   "severity": "CRITICAL",
+   "n": 1533,
+   "per_month": 191.625,
+   "precision": 0.6915
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "alert_type": "DROP",
+   "severity": "HIGH",
+   "n": 1009,
+   "per_month": 126.125,
+   "precision": 0.6997
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "alert_type": "SPIKE",
+   "severity": "HIGH",
+   "n": 1136,
+   "per_month": 142.0,
+   "precision": 0.5739
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "alert_type": "DROP",
+   "severity": "MEDIUM",
+   "n": 1419,
+   "per_month": 177.375,
+   "precision": 0.5236
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "alert_type": "SPIKE",
+   "severity": "MEDIUM",
+   "n": 1466,
+   "per_month": 183.25,
+   "precision": 0.5341
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "alert_type": "DROP",
+   "severity": "LOW",
+   "n": 1778,
+   "per_month": 222.25,
+   "precision": 0.3701
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "alert_type": "SPIKE",
+   "severity": "LOW",
+   "n": 529,
+   "per_month": 66.125,
+   "precision": 0.5009
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "alert_type": "DROP",
+   "severity": "CRITICAL",
+   "n": 717,
+   "per_month": 89.625,
+   "precision": 0.7225
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "alert_type": "SPIKE",
+   "severity": "CRITICAL",
+   "n": 1478,
+   "per_month": 184.75,
+   "precision": 0.5656
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "alert_type": "DROP",
+   "severity": "HIGH",
+   "n": 795,
+   "per_month": 99.375,
+   "precision": 0.5849
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "alert_type": "SPIKE",
+   "severity": "HIGH",
+   "n": 1197,
+   "per_month": 149.625,
+   "precision": 0.4378
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "alert_type": "DROP",
+   "severity": "MEDIUM",
+   "n": 1416,
+   "per_month": 177.0,
+   "precision": 0.4534
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "alert_type": "SPIKE",
+   "severity": "MEDIUM",
+   "n": 1619,
+   "per_month": 202.375,
+   "precision": 0.3885
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "alert_type": "DROP",
+   "severity": "LOW",
+   "n": 1816,
+   "per_month": 227.0,
+   "precision": 0.3205
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "alert_type": "SPIKE",
+   "severity": "LOW",
+   "n": 558,
+   "per_month": 69.75,
+   "precision": 0.3907
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "alert_type": "DROP",
+   "severity": "CRITICAL",
+   "n": 973,
+   "per_month": 121.625,
+   "precision": 0.6978
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "alert_type": "SPIKE",
+   "severity": "CRITICAL",
+   "n": 1533,
+   "per_month": 191.625,
+   "precision": 0.5584
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "alert_type": "DROP",
+   "severity": "HIGH",
+   "n": 1009,
+   "per_month": 126.125,
+   "precision": 0.4856
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "alert_type": "SPIKE",
+   "severity": "HIGH",
+   "n": 1136,
+   "per_month": 142.0,
+   "precision": 0.4252
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "alert_type": "DROP",
+   "severity": "MEDIUM",
+   "n": 1419,
+   "per_month": 177.375,
+   "precision": 0.3672
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "alert_type": "SPIKE",
+   "severity": "MEDIUM",
+   "n": 1466,
+   "per_month": 183.25,
+   "precision": 0.3984
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "alert_type": "DROP",
+   "severity": "LOW",
+   "n": 1778,
+   "per_month": 222.25,
+   "precision": 0.3048
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "alert_type": "SPIKE",
+   "severity": "LOW",
+   "n": 529,
+   "per_month": 66.125,
+   "precision": 0.3989
+  }
+ ],
+ "empty": [
+  {
+   "model": "selected",
+   "label": "persistent",
+   "n_empty": 533,
+   "empty_per_month": 66.625,
+   "empty_drop_label_share": 0.8105
+  },
+  {
+   "model": "mom",
+   "label": "persistent",
+   "n_empty": 532,
+   "empty_per_month": 66.5,
+   "empty_drop_label_share": 0.812
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "n_empty": 533,
+   "empty_per_month": 66.625,
+   "empty_drop_label_share": 0.7223
+  },
+  {
+   "model": "mom",
+   "label": "forward",
+   "n_empty": 532,
+   "empty_per_month": 66.5,
+   "empty_drop_label_share": 0.7218
+  }
+ ],
+ "basis": [
+  {
+   "model": "selected",
+   "label": "persistent",
+   "basis": "both",
+   "n": 8088,
+   "per_month": 1011.0,
+   "precision": 0.5796
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "basis": "model_only",
+   "n": 1387,
+   "per_month": 173.375,
+   "precision": 0.0663
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "basis": "mom_only",
+   "n": 1634,
+   "per_month": 204.25,
+   "precision": 0.5386
+  },
+  {
+   "model": "selected",
+   "label": "persistent",
+   "basis": "opposite",
+   "n": 121,
+   "per_month": 15.125,
+   "precision": 0.0
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "basis": "both",
+   "n": 8088,
+   "per_month": 1011.0,
+   "precision": 0.4806
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "basis": "model_only",
+   "n": 1387,
+   "per_month": 173.375,
+   "precision": 0.3576
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "basis": "mom_only",
+   "n": 1634,
+   "per_month": 204.25,
+   "precision": 0.2674
+  },
+  {
+   "model": "selected",
+   "label": "forward",
+   "basis": "opposite",
+   "n": 121,
+   "per_month": 15.125,
+   "precision": 0.2562
+  }
+ ]
+}
