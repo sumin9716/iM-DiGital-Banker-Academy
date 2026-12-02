@@ -192,6 +192,10 @@ def test_cli_requires_exactly_one_input():
         parser.parse_args(["--raw_csv", "a.csv", "--panel_path", "p.parquet"])
     args = parser.parse_args(["--panel_path", "p.parquet", "--skip_train", "--model_dir", "m", "--strict"])
     assert args.panel_path == "p.parquet" and args.raw_csv is None and args.strict and args.model_dir == "m"
+    # 앙상블·auto 전략과 딥러닝 대체 옵션은 없앴다
+    for gone in (["--model_strategy", "ensemble"], ["--prefer_dl_when_close"], ["--ensemble_tune"]):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["--panel_path", "p.parquet", *gone])
 
 
 def test_cli_panel_mode_runs_end_to_end(raw_plain_run, tmp_path):
@@ -216,19 +220,3 @@ def test_skip_train_rejects_models_whose_features_are_missing_from_panel(raw_pla
     with pytest.raises(FeatureVersionMismatch, match="패널에 없습니다"):
         run_mvp(opts)
     assert _manifest(tmp_path / "out")["status"] == "failed"
-
-
-def test_skip_train_ensemble_without_saved_ensemble_falls_back_to_lgbm(raw_plain_run, monkeypatch, cfg):
-    # 저장된 앙상블이 없으면 앞 KPI의 앙상블을 등록하거나 NameError를 내지 않고 LightGBM을 읽는다
-    import imradar.pipelines.forecasting as forecasting
-
-    raw_out, raw_res = raw_plain_run
-    monkeypatch.setattr(forecasting, "ENSEMBLE_DEPS_AVAILABLE", True)
-    tr = forecasting.train_models(
-        raw_res.features.panel_fe, raw_res.features.model_targets, cfg,
-        save_dir=str(raw_out / "unused"), load_dir=str(raw_out / "models"), skip_train=True, strategy="ensemble",
-    )
-    assert tr.strategy == "ensemble"
-    assert len(tr.registry) == len(raw_res.features.model_targets) * len(cfg.horizons)
-    assert {e["type"] for e in tr.registry.values()} == {"lgbm"}
-    assert len(tr.loaded) == len(tr.registry)

@@ -22,7 +22,6 @@ from imradar.features.version import (
     model_feature_version,
 )
 from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast
-from imradar.models.forecast_ensemble import EnsembleModel, evaluate_ensemble
 from imradar.utils import to_month_start
 
 
@@ -65,43 +64,27 @@ def main(argv=None) -> None:
     for path in sorted(Path(args.model_dir).glob("*.pkl")):
         name = path.name
         horizon = _parse_horizon(name)
-        model_type = "ensemble" if name.startswith("ensemble_") else "lgbm"
-
         with open(path, "rb") as f:
             model = pickle.load(f)
+        if not isinstance(model, ForecastModel):
+            # LightGBM 예측 모델이 아닌 pkl은 건너뛴다
+            continue
         try:
             check_model_feature_version(model, panel_version, label=name)
             check_model_feature_cols(model, df.columns, label=name)
         except FeatureVersionMismatch as e:
             raise SystemExit(f"[오류] {e} (패널: {panel_path})") from e
 
-        if isinstance(model, EnsembleModel) or model_type == "ensemble":
-            kpi_col = model.kpi
-            metrics = evaluate_ensemble(
-                model,
-                df,
-                kpi_col=kpi_col,
-                horizon=horizon,
-                test_start_month=test_start,
-                test_end_month=test_end,
-            )
-            if not metrics:
-                continue
-            target_col = kpi_col
-            kpi = TARGET_TO_KPI.get(target_col, target_col)
-        elif isinstance(model, ForecastModel):
-            fm: ForecastModel = model
-            metrics = evaluate_forecast(
-                df,
-                fm,
-                test_start_month=test_start,
-                test_end_month=test_end,
-            )
-            target_col = fm.kpi
-            kpi = TARGET_TO_KPI.get(target_col, target_col)
-        else:
-            # Skip unsupported model formats
-            continue
+        fm: ForecastModel = model
+        metrics = evaluate_forecast(
+            df,
+            fm,
+            test_start_month=test_start,
+            test_end_month=test_end,
+        )
+        target_col = fm.kpi
+        kpi = TARGET_TO_KPI.get(target_col, target_col)
+        model_type = "lgbm"
 
         metrics.update({
             "model_type": model_type,

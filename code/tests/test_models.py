@@ -3,7 +3,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import imradar.models.forecast_ensemble as forecast_ensemble
 from imradar.explain.lgbm_contrib import generate_narrative_report, generate_segment_explanation
 from imradar.models.forecast_lgbm import ForecastModel
 from imradar.models.residual_alerts import score_residual_alerts
@@ -35,12 +34,6 @@ def test_summarize_drift_counts_thresholds():
     assert summary["n_columns"] == 3
     assert summary["warn_count"] == 2
     assert summary["crit_count"] == 1
-
-
-def test_ensemble_training_reports_missing_optional_deps(monkeypatch):
-    monkeypatch.setattr(forecast_ensemble, "_OPTIONAL_IMPORT_ERROR", ImportError("no xgboost"))
-    with pytest.raises(ImportError, match="requirements-optional.txt"):
-        forecast_ensemble.train_ensemble_forecast(pd.DataFrame(), kpi_col="x", horizon=1)
 
 
 @pytest.fixture

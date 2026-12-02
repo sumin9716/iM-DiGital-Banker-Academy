@@ -20,11 +20,6 @@ def main() -> None:
     parser.add_argument("--use_external", action="store_true")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--omp_threads", type=int, default=1)
-    parser.add_argument("--model_strategy", choices=["lgbm", "ensemble", "auto"], default="lgbm")
-    parser.add_argument("--ensemble_tune", action="store_true")
-    parser.add_argument("--ensemble_trials", type=int, default=30)
-    parser.add_argument("--ensemble_timeout", type=int, default=300)
-    parser.add_argument("--ensemble_fs", action="store_true")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -59,19 +54,9 @@ def main() -> None:
         "cp949",
         "--external_dir",
         args.external_dir,
-        "--model_strategy",
-        args.model_strategy,
     ]
     if args.use_external:
         cmd.append("--use_external")
-    if args.ensemble_tune:
-        cmd.append("--ensemble_tune")
-    if args.ensemble_trials:
-        cmd += ["--ensemble_trials", str(args.ensemble_trials)]
-    if args.ensemble_timeout:
-        cmd += ["--ensemble_timeout", str(args.ensemble_timeout)]
-    if args.ensemble_fs:
-        cmd.append("--ensemble_fs")
 
     _run(cmd, env=env)
 

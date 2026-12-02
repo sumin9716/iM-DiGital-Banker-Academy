@@ -50,14 +50,6 @@ class MvpOptions:
     test_end: Optional[str] = "202412"
     topn_watchlist: int = 50
     skip_train: bool = False
-    model_strategy: str = "lgbm"
-    model_selection_csv: Optional[str] = os.path.join(CODE_ROOT, "outputs", "model_evaluation.csv")
-    ensemble_tune: bool = False
-    ensemble_trials: int = 30
-    ensemble_timeout: int = 300
-    ensemble_fs: bool = False
-    ml_diff_threshold: float = 0.01
-    prefer_dl_when_close: bool = False
     strict: bool = False  # 실패를 허용하던 단계(대시보드·PDF·FX 등)가 실패해도 멈춤
     overwrite_panel: bool = False  # 패널 모드에서 입력 패널 파일과 같은 경로에 패널을 다시 씀
     repo_root: str = CODE_ROOT
@@ -167,21 +159,14 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
         save_dir=save_dir,
         load_dir=load_dir,
         skip_train=opts.skip_train,
-        strategy=opts.model_strategy,
         train_end=train_end,
         test_start=test_start,
         test_end=test_end,
-        model_selection_csv=opts.model_selection_csv,
-        ensemble_tune=opts.ensemble_tune,
-        ensemble_trials=opts.ensemble_trials,
-        ensemble_timeout=opts.ensemble_timeout,
-        ensemble_fs=opts.ensemble_fs,
         panel_feature_version=fp.feature_version,
         on_saved=manifest.add_output,
     )
     manifest.update(
         "models",
-        strategy=tr.strategy,
         load_dir=os.path.abspath(load_dir) if opts.skip_train else None,
         loaded=[os.path.abspath(p) for p in tr.loaded],
         trained=[manifest.rel(p) for p in tr.trained],
@@ -208,10 +193,6 @@ def _run(opts: MvpOptions, manifest: RunManifest) -> MvpResult:
         cfg,
         segment_meta=fp.segment_meta,
         dl_pred_maps=dl_pred_maps,
-        strategy=tr.strategy,
-        ml_r2_map=tr.ml_r2_map,
-        prefer_dl_when_close=opts.prefer_dl_when_close,
-        ml_diff_threshold=opts.ml_diff_threshold,
     )
     if not fc.empty:
         print(f"Saved next forecasts: {manifest.write_csv(fc, os.path.join('forecasts', 'segment_forecasts_next.csv'))}")

@@ -40,23 +40,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--use_external", action="store_true", help="Use external macro data")
     parser.add_argument("--skip_train", action="store_true", help="Skip training and load saved models")
     parser.add_argument(
-        "--model_strategy",
-        choices=["lgbm", "ensemble", "auto"],
-        default="lgbm",
-        help="Forecast model strategy (default: lgbm)",
-    )
-    parser.add_argument(
-        "--model_selection_csv",
-        default=os.path.join(REPO_ROOT, "outputs", "model_evaluation.csv"),
-        help="CSV with per-KPI best model selection (used when --model_strategy=auto)",
-    )
-    parser.add_argument("--ensemble_tune", action="store_true", help="Enable Optuna tuning for ensemble")
-    parser.add_argument("--ensemble_trials", type=int, default=30, help="Optuna trials for ensemble")
-    parser.add_argument("--ensemble_timeout", type=int, default=300, help="Optuna timeout (sec) for ensemble")
-    parser.add_argument("--ensemble_fs", action="store_true", help="Enable feature selection for ensemble")
-    parser.add_argument("--ml_diff_threshold", type=float, default=0.01, help="R2 diff threshold for ML tie")
-    parser.add_argument("--prefer_dl_when_close", action="store_true", help="Use DL when ML models are close")
-    parser.add_argument(
         "--strict",
         action="store_true",
         help="Exit with an error when a step that is normally skipped on failure (dashboards, PDF, FX) fails",

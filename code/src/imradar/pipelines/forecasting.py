@@ -1,6 +1,6 @@
 """학습·예측 단계: 모델 학습 또는 로드, 다음 1~3개월 예측.
 
-모델 레지스트리는 {(KPI 이름, horizon): {"type": "lgbm" | "ensemble", "model": 모델 객체}}이다.
+모델 레지스트리는 {(KPI 이름, horizon): {"type": "lgbm", "model": ForecastModel}}이다.
 predict_model은 학습 대상 척도(log1p/signed log1p)의 예측을 돌려주며, 경보 백테스트도 이 함수를 쓴다.
 """
 
@@ -18,14 +18,7 @@ from imradar.config import RadarConfig
 from imradar.features.kpi import inverse_target_transform
 from imradar.features.lags import add_lag_features
 from imradar.features.version import FEATURE_VERSION, check_model_feature_cols, check_model_feature_version
-from imradar.models.forecast_ensemble import (
-    ENSEMBLE_DEPS_AVAILABLE,
-    evaluate_ensemble,
-    predict_ensemble,
-    train_ensemble_forecast,
-)
 from imradar.models.forecast_lgbm import ForecastModel, evaluate_forecast, predict_with_model, train_lgbm_forecast
-from imradar.models.hierarchical import reconcile_forecasts
 from imradar.utils import month_add
 
 ModelEntry = Dict[str, Any]
@@ -36,8 +29,6 @@ ModelRegistry = Dict[Tuple[str, int], ModelEntry]
 class TrainResult:
     registry: ModelRegistry
     metrics: pd.DataFrame
-    strategy: str
-    ml_r2_map: Dict[Tuple[str, int], Dict[str, float]] = field(default_factory=dict)
     loaded: List[str] = field(default_factory=list)
     trained: List[str] = field(default_factory=list)
 
@@ -48,57 +39,14 @@ def model_file_name(kpi: str, horizon: int, model_type: str) -> str:
 
 def predict_model(model_entry: ModelEntry, df: pd.DataFrame) -> np.ndarray:
     """레지스트리 항목으로 df 각 행의 예측(학습 대상 척도)을 낸다."""
-    if model_entry["type"] == "ensemble":
-        return predict_ensemble(model_entry["model"], df)
     return predict_with_model(model_entry["model"], df)
 
 
 def as_lgbm_forecast(model_entry: ModelEntry, kpi: str, horizon: int) -> Optional[ForecastModel]:
-    """피처 기여도 설명용 LightGBM 모델. 앙상블이면 그 안의 LightGBM을 꺼낸다."""
+    """피처 기여도 설명용 LightGBM 모델."""
     if model_entry["type"] == "lgbm":
         return model_entry["model"]
-    if model_entry["type"] != "ensemble":
-        return None
-    em = model_entry["model"]
-    return ForecastModel(
-        kpi=kpi,
-        horizon=horizon,
-        feature_cols=em.feature_cols,
-        categorical_cols=em.categorical_cols,
-        model=em.models["lgbm"],
-        feature_importance=em.feature_importance,
-        cv_scores=None,
-        feature_version=getattr(em, "feature_version", ForecastModel.feature_version),
-    )
-
-
-def load_best_model_map(path: Optional[str]) -> Dict[Tuple[str, int], str]:
-    if not path or not os.path.exists(path):
-        return {}
-    try:
-        df = pd.read_csv(path)
-    except Exception:
-        return {}
-    if not {"kpi", "horizon", "model_type", "r2"}.issubset(df.columns):
-        return {}
-    best = df.sort_values("r2", ascending=False).groupby(["kpi", "horizon"]).head(1)
-    return {(row["kpi"], int(row["horizon"])): str(row["model_type"]) for _, row in best.iterrows()}
-
-
-def load_ml_r2_map(path: Optional[str]) -> Dict[Tuple[str, int], Dict[str, float]]:
-    if not path or not os.path.exists(path):
-        return {}
-    try:
-        df = pd.read_csv(path)
-    except Exception:
-        return {}
-    if not {"kpi", "horizon", "model_type", "r2"}.issubset(df.columns):
-        return {}
-    df = df[df["model_type"].isin(["lgbm", "ensemble"])]
-    out: Dict[Tuple[str, int], Dict[str, float]] = {}
-    for _, row in df.iterrows():
-        out.setdefault((row["kpi"], int(row["horizon"])), {})[str(row["model_type"])] = float(row["r2"])
-    return out
+    return None
 
 
 def _load_pickle(path: str) -> Any:
@@ -114,36 +62,19 @@ def train_models(
     save_dir: str,
     load_dir: Optional[str] = None,
     skip_train: bool = False,
-    strategy: str = "lgbm",
     train_end: Optional[pd.Timestamp] = None,
     test_start: Optional[pd.Timestamp] = None,
     test_end: Optional[pd.Timestamp] = None,
-    model_selection_csv: Optional[str] = None,
-    ensemble_tune: bool = False,
-    ensemble_trials: int = 30,
-    ensemble_timeout: int = 300,
-    ensemble_fs: bool = False,
     panel_feature_version: str = FEATURE_VERSION,
     on_saved: Optional[Callable[[str], None]] = None,
 ) -> TrainResult:
     """KPI × horizon마다 모델을 학습해 save_dir에 저장하고 평가한다.
 
-    skip_train이면 학습하지 않고 load_dir(기본 save_dir)에서 읽는다. LightGBM 모델 파일이 없으면
+    skip_train이면 학습하지 않고 load_dir(기본 save_dir)에서 읽는다. 모델 파일이 없으면
     FileNotFoundError, 모델의 피처 버전이 panel_feature_version과 다르거나 모델 피처 열이 panel_fe에 없으면
     FeatureVersionMismatch를 낸다.
     """
     load_dir = load_dir or save_dir
-    best_model_map: Dict[Tuple[str, int], str] = {}
-    ml_r2_map: Dict[Tuple[str, int], Dict[str, float]] = {}
-    if strategy == "auto":
-        best_model_map = load_best_model_map(model_selection_csv)
-        ml_r2_map = load_ml_r2_map(model_selection_csv)
-        if not best_model_map:
-            print("  [warn] model_selection_csv not found or invalid; falling back to LGBM.")
-            strategy = "lgbm"
-    if strategy in {"ensemble", "auto"} and not ENSEMBLE_DEPS_AVAILABLE:
-        print("  [warn] Ensemble dependencies not available, falling back to LGBM.")
-        strategy = "lgbm"
 
     def _saved(path: str) -> None:
         if on_saved is not None:
@@ -162,50 +93,11 @@ def train_models(
     trained: List[str] = []
     categorical_cols = cfg.segment_keys
 
-    print(f"[6/8] Train forecasting models ({strategy})")
+    print("[6/8] Train forecasting models")
     for kpi, tgt_col in model_targets.items():
         if tgt_col not in panel_fe.columns:
             continue
         for h in cfg.horizons:
-            if strategy == "auto":
-                use_ensemble = best_model_map.get((kpi, h), "lgbm") == "ensemble"
-            else:
-                use_ensemble = strategy == "ensemble"
-            if use_ensemble:
-                ensemble_load_path = os.path.join(load_dir, model_file_name(kpi, h, "ensemble"))
-                if skip_train and not os.path.exists(ensemble_load_path):
-                    # 저장된 앙상블이 없으면 LightGBM으로 넘어간다
-                    use_ensemble = False
-                elif skip_train:
-                    em = _load(ensemble_load_path)
-                else:
-                    em = train_ensemble_forecast(
-                        panel_fe,
-                        kpi_col=tgt_col,
-                        horizon=h,
-                        categorical_cols=categorical_cols,
-                        train_end_month=train_end,
-                        tune_hyperparams=ensemble_tune,
-                        n_trials=ensemble_trials,
-                        tune_timeout=ensemble_timeout,
-                        use_feature_selection=ensemble_fs,
-                        verbose=False,
-                    )
-                    ensemble_path = os.path.join(save_dir, model_file_name(kpi, h, "ensemble"))
-                    with open(ensemble_path, "wb") as f:
-                        pickle.dump(em, f)
-                    trained.append(ensemble_path)
-                    _saved(ensemble_path)
-                    met = evaluate_ensemble(
-                        em, panel_fe, kpi_col=tgt_col, horizon=h, test_start_month=test_start, test_end_month=test_end
-                    )
-                    if met:
-                        met.update({"kpi": kpi, "target_col": tgt_col, "horizon": h})
-                        metrics_rows.append(met)
-                if use_ensemble:
-                    registry[(kpi, h)] = {"type": "ensemble", "model": em}
-                    continue
-
             if skip_train:
                 model_path = os.path.join(load_dir, model_file_name(kpi, h, "lgbm"))
                 if not os.path.exists(model_path):
@@ -235,9 +127,7 @@ def train_models(
     metrics = pd.DataFrame(metrics_rows)
     if not metrics.empty:
         metrics = metrics.sort_values(["kpi", "horizon"])
-    return TrainResult(
-        registry=registry, metrics=metrics, strategy=strategy, ml_r2_map=ml_r2_map, loaded=loaded, trained=trained
-    )
+    return TrainResult(registry=registry, metrics=metrics, loaded=loaded, trained=trained)
 
 
 def _build_latest_sequences(
@@ -337,17 +227,12 @@ def predict_next(
     *,
     segment_meta: pd.DataFrame,
     dl_pred_maps: Optional[Dict[str, Dict[str, float]]] = None,
-    strategy: str = "lgbm",
-    ml_r2_map: Optional[Dict[Tuple[str, int], Dict[str, float]]] = None,
-    prefer_dl_when_close: bool = False,
-    ml_diff_threshold: float = 0.01,
 ) -> pd.DataFrame:
     """패널 마지막 달 행으로 다음 1~3개월을 예측한다.
 
     반환: segment_id, pred_month, KPI별 원 단위 예측 열(KPI 이름). pred_month마다 세그먼트 한 행.
     """
     dl_pred_maps = dl_pred_maps or {}
-    ml_r2_map = ml_r2_map or {}
 
     # 세그먼트별 최근 6개월 평균(원 단위). 예측 보정에 쓴다.
     scale_factors = {}
@@ -371,13 +256,7 @@ def predict_next(
 
             # 순유입 등: 딥러닝 1개월 예측이 있으면 그 값을 쓴다
             if h == 1 and kpi in dl_pred_maps:
-                use_dl = False
-                if prefer_dl_when_close and strategy == "auto":
-                    scores = ml_r2_map.get((kpi, h), {})
-                    if "lgbm" in scores and "ensemble" in scores:
-                        if abs(scores["lgbm"] - scores["ensemble"]) <= ml_diff_threshold:
-                            use_dl = True
-                if use_dl or kpi == "순유입":
+                if kpi == "순유입":
                     seg_ids = latest_rows["segment_id"].values
                     dl_map = dl_pred_maps.get(kpi, {})
                     y_raw = np.array([dl_map.get(seg_id, y_raw[i]) for i, seg_id in enumerate(seg_ids)])
@@ -426,23 +305,6 @@ def predict_next(
                     scale_factor = max(ratio, 0.5) * 1.05
                     fc[kpi_col] *= scale_factor
                     print(f"     {kpi_col}: 스케일 보정 적용 (x{scale_factor:.2f})")
-
-    print("  └─ Applying Hierarchical Reconciliation (MinT)...")
-    kpi_cols_to_reconcile = [c for c in ["예금총잔액", "대출총잔액", "카드총사용", "디지털거래금액", "FX총액"] if c in fc.columns]
-    if kpi_cols_to_reconcile:
-        try:
-            fc = reconcile_forecasts(
-                base_forecasts=fc,
-                segment_meta=segment_meta,
-                kpi_cols=kpi_cols_to_reconcile,
-                historical_data=panel_fe,
-                method="mint",
-                month_col="pred_month",
-                segment_col="segment_id",
-            )
-            print(f"     Reconciled KPIs: {kpi_cols_to_reconcile}")
-        except Exception as e:
-            print(f"     Reconciliation skipped: {e}")
 
     # horizon별 병합에서 생긴 KPI_x, KPI_y 열을 KPI 열 하나로 합친다(앞 열의 결측이 아닌 값 우선)
     for kpi in model_targets.keys():
