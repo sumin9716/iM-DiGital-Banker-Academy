@@ -1,3 +1,5 @@
+> 발표 당시(2026-01) 기록이며 수치 일부가 틀렸습니다. 바른 값은 [정오표(ERRATA)](../ERRATA.md)를 참고하세요.
+
 # 📊 iM ONEderful Segment Radar - PPT 발표 가이드
 
 <div align="center">

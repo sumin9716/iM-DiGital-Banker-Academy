@@ -155,7 +155,8 @@ src/imradar/
 | `docs/PROJECT_SPEC.md` | 문제 정의, KPI, 엔진 구성 요약 |
 | `docs/PIPELINE.md` | `run_mvp.py` 단계 함수와 단계 사이 데이터 계약, 실행 기록, 피처 버전 |
 | `docs/MODEL_SUMMARY.md` | 발표 당시 모델 성능, 피처, 하이퍼파라미터 정리 |
-| `docs/DEMO_GUIDE.md`, `docs/PRESENTATION_GUIDE.md`, `docs/PRESENTATION_OUTLINE.md` | 시연·발표 진행 자료 |
+| `docs/archive/DEMO_GUIDE.md`, `docs/archive/PRESENTATION_GUIDE.md`, `docs/archive/PRESENTATION_OUTLINE.md` | 발표 당시 시연·발표 진행 자료(수치 일부가 틀림) |
+| `docs/ERRATA.md` | 발표 자료와 이전 문서의 틀린 주장과 바른 값 |
 | `docs/OPS_GUIDE.md` | `auto_retrain.py`, `monitoring_report.py` 실행 예시 |
 | `docs/월간_1페이지_리포트_템플릿_v3(1page).docx/.pdf` | 월간 운영 리포트 양식 |
 

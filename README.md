@@ -128,7 +128,7 @@ python scripts/run_mvp.py --panel_path outputs/segment_panel.parquet --out_dir <
 - `run_mvp.py`의 계층 조정(`reconcile_forecasts`, `method="mint"`)은 상위 수준의 별도 예측 없이 하위 합계를 목표값으로 쓰기 때문에 조정량이 항상 0입니다. 음수 예측을 0으로 바꾸는 효과만 있는데, 기본 실행에서는 조정 대상 KPI(예금·대출·카드·디지털·FX)의 예측이 역변환 단계에서 이미 0 이상이라 결과가 바뀌지 않습니다.
 - 드리프트 점검의 PSI는 기준 기간과 현재 기간을 각각 다른 구간 경계로 나눠 계산하므로, 분포가 그대로 이동한 경우를 잡지 못합니다.
 - 딥러닝 실험(`scripts/deep_learning_models.py`)의 R²는 원 단위 값을 표준화해 계산하므로 위 LightGBM 표와 직접 비교할 수 없습니다.
-- 발표 자료(`code/docs/PRESENTATION_GUIDE.md`)의 시스템 아키텍처·기술 스택 슬라이드에 나오는 Django 백엔드와 React 프론트엔드는 이 저장소에 포함되어 있지 않습니다.
+- 발표 자료(`code/docs/archive/PRESENTATION_GUIDE.md`, 틀린 수치는 `code/docs/ERRATA.md`)의 시스템 아키텍처·기술 스택 슬라이드에 나오는 Django 백엔드와 React 프론트엔드는 이 저장소에 포함되어 있지 않습니다.
 
 ## 폴더 구조
 
