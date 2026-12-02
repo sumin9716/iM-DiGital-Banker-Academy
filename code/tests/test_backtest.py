@@ -333,6 +333,23 @@ def test_select_models_needs_lower_pooled_and_majority_of_windows(model_wapes, p
     assert sel.loc["persistence", "chosen"] != adopted
 
 
+def test_select_models_only_considers_best_pooled_learned_model():
+    """통합 WAPE가 가장 낮은 학습 모델이 창 과반을 못 이기면 둘째 학습 모델로 내려가지 않고 기준선을 쓴다."""
+    rows = []
+    wapes = {"a": [0.5, 1.1, 1.1, 1.1], "b": [0.9, 0.9, 0.9, 1.1], "persistence": [1.0] * 4}
+    for model, ws in wapes.items():
+        for i, v in enumerate(ws):
+            rows.append({"subset": "all", "model": model, "kpi": "예금총잔액", "horizon": 1, "train_end": i, "wape": v})
+    pooled = pd.DataFrame([
+        {"subset": "all", "model": m, "kpi": "예금총잔액", "horizon": 1, "wape": v}
+        for m, v in {"a": 0.85, "b": 0.95, "persistence": 1.0}.items()
+    ])
+    sel = select_models(pd.DataFrame(rows), pooled).set_index("model")
+    assert sel.loc["a", "best_learned"] and not sel.loc["b", "best_learned"]
+    assert not sel.loc["a", "eligible"] and not sel.loc["b", "eligible"]  # b는 3/4 창을 이겼지만 심사 대상이 아니다
+    assert sel.loc["persistence", "chosen"] and sel["chosen"].sum() == 1
+
+
 def _load_script():
     spec = importlib.util.spec_from_file_location("backtest_models_script", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
@@ -345,11 +362,16 @@ def test_backtest_script_writes_tables(target_panel, tmp_path):
     target_panel.to_parquet(panel_path, index=False)
     out = tmp_path / "bt"
     argv = ["--panel_path", str(panel_path), "--out_dir", str(out), "--train_ends", "202303,202306",
-            "--horizons", "1,2", "--save_predictions"]
+            "--horizons", "1,2", "--save_predictions", "--candidates", "persistence,seasonal_naive",
+            "--registry_json", str(tmp_path / "models" / "model_registry.json")]
     _load_script().main(argv)
     for name in ("backtest_windows.csv", "backtest_pooled.csv", "backtest_selection.csv", "backtest_fits.csv",
-                 "backtest_predictions.parquet", "backtest_config.json", "backtest_summary.json"):
+                 "backtest_predictions.parquet", "backtest_config.json", "backtest_summary.json",
+                 "model_selection.csv", "rolling_metrics.csv"):
         assert (out / name).exists(), name
+    reg = json.loads((tmp_path / "models" / "model_registry.json").read_text(encoding="utf-8"))
+    assert {(m["kpi"], m["horizon"]) for m in reg["models"]} == {(k, h) for k in ("예금총잔액", "순유입") for h in (1, 2)}
+    assert {m["type"] for m in reg["models"]} <= {"naive", "seasonal_naive"}
     sel = pd.read_csv(out / "backtest_selection.csv")
     assert sel.groupby(["kpi", "horizon"])["chosen"].sum().eq(1).all()
     # CSV는 저장소에서 무시되므로 커밋할 요약은 JSON(NaN은 null)

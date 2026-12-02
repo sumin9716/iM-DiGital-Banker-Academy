@@ -8,7 +8,7 @@
 - 기준선(지속성·계절 나이브)도 같은 후보로 넣어 KPI × horizon별 선택에서 뽑힐 수 있다.
 
 forecast_table은 원점월별 예측 테이블(경보·추천 백테스트도 이 표를 쓴다), score_table은 창별·통합 지표,
-select_models는 '통합 지표가 최선 기준선보다 낮고 창 과반에서 이길 때만 학습 모델 채택' 규칙을 적용한다.
+select_models는 '통합 지표가 가장 낮은 학습 모델이 최선 기준선보다 통합 지표가 낮고 창 과반에서 이길 때만 채택' 규칙을 적용한다.
 """
 
 from __future__ import annotations
@@ -213,6 +213,8 @@ def forecast_table(
                         "train_label_max": train["label_month"].max() if len(train) else pd.NaT,
                         "n_eval": len(test),
                         "eval_month_min": test[time_col].min(), "eval_month_max": test[time_col].max(),
+                        # 후보가 남기는 학습 정보(예: 고른 트리 수)
+                        **dict(getattr(c, "fit_info", None) or {}),
                     })
     if not parts:
         return pd.DataFrame(columns=list(TABLE_COLS))
@@ -258,8 +260,9 @@ def select_models(
 ) -> pd.DataFrame:
     """KPI × horizon별 후보 비교와 선택(지표는 낮을수록 좋음).
 
-    기준(ref_model)은 통합 지표가 가장 낮은 기준선이다. 학습 모델은 통합 지표가 기준보다 낮고, 공통 창의
-    과반에서 기준보다 낮을 때만 eligible이다. chosen은 eligible 중 통합 지표가 가장 낮은 모델, 없으면 기준이다.
+    기준(ref_model)은 통합 지표가 가장 낮은 기준선이다. 학습 모델 중 통합 지표가 가장 낮은 하나(best_learned)만
+    심사하며, 그 통합 지표가 기준보다 낮고 공통 창의 과반에서 기준보다 낮으면 eligible·chosen이다.
+    아니면 기준을 고른다(둘째 학습 모델로 내려가지 않는다).
     """
     w = windows[windows["subset"] == subset]
     p = pooled[pooled["subset"] == subset]
@@ -271,17 +274,21 @@ def select_models(
         ref = base.loc[base[metric].idxmin()]
         ww = w[(w["kpi"] == kpi) & (w["horizon"] == h)]
         ref_w = ww[ww["model"] == ref["model"]].set_index("train_end")[metric]
+        learned = g[~g["model"].isin(baselines)].dropna(subset=[metric])
+        best_learned = learned.loc[learned[metric].idxmin(), "model"] if len(learned) else None
         rows = []
         for _, r in g.iterrows():
             mw = ww[ww["model"] == r["model"]].set_index("train_end")[metric]
             common = mw.index.intersection(ref_w.index)
             won = int((mw.loc[common] < ref_w.loc[common]).sum())
             is_base = r["model"] in baselines
-            eligible = (not is_base) and bool(r[metric] < ref[metric]) and won > len(common) / 2
+            is_best = r["model"] == best_learned
+            eligible = is_best and bool(r[metric] < ref[metric]) and won > len(common) / 2
             rows.append({
                 "kpi": kpi, "horizon": h, "model": r["model"], "is_baseline": is_base,
                 f"pooled_{metric}": r[metric], "ref_model": ref["model"], f"ref_{metric}": ref[metric],
-                "windows_won": won, "n_windows": len(common), "eligible": eligible, "chosen": False,
+                "windows_won": won, "n_windows": len(common), "best_learned": is_best, "eligible": eligible,
+                "chosen": False,
             })
         elig = [x for x in rows if x["eligible"]]
         pick = min(elig, key=lambda x: x[f"pooled_{metric}"])["model"] if elig else ref["model"]
