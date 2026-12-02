@@ -13,6 +13,7 @@ from imradar.models.selection import fixed_selection
 from imradar.pipelines.forecasting import (
     FORECAST_COLS,
     baseline_entry,
+    forecasts_for_month,
     forecasts_wide,
     model_path,
     predict_for_month,
@@ -113,6 +114,29 @@ def test_predict_for_month_uses_previous_month_or_last_year(target_panel):
     out = predict_for_month(target_panel, reg, "예금총잔액", M("2024-05-01")).set_index("segment_id")
     assert out.loc["s0", "pred_예금총잔액"] == pytest.approx(_val(target_panel, "s0", "2023-05-01", "예금총잔액"))
     assert predict_for_month(target_panel, reg, "순유입", M("2024-05-01")) is None
+
+
+def test_forecasts_for_month_is_long_and_refuses_in_sample_models(target_panel):
+    fm = _fm("log1p_예금총잔액", 1, 0.0)
+    fm.label_end = "2024-04"
+    reg = {("예금총잔액", 1): {"type": "lgbm", "model": fm},
+           ("순유입", 1): baseline_entry("seasonal_naive", "순유입", "slog1p_순유입", 1)}
+    out = forecasts_for_month(target_panel, reg, M("2024-05-01"), kpis=list(TARGETS))
+    assert list(out.columns) == FORECAST_COLS
+    assert (out["base_month"] == M("2024-04-01")).all() and (out["target_month"] == M("2024-05-01")).all()
+    assert set(out["horizon"]) == {1} and set(out["model_type"]) == {"lgbm_level_log", "seasonal_naive"}
+    dep = out[out.kpi == "예금총잔액"].set_index("segment_id")["pred"]
+    assert dep["s0"] == pytest.approx(_val(target_panel, "s0", "2024-04-01", "예금총잔액"))
+    nf = out[out.kpi == "순유입"].set_index("segment_id")["pred"]
+    assert nf["s0"] == pytest.approx(_val(target_panel, "s0", "2023-05-01", "순유입"))
+    # 대상 월의 라벨을 학습한 모델(운영 모델 등)은 표본 외 예측이 아니다
+    with pytest.raises(ValueError, match="표본 외"):
+        forecasts_for_month(target_panel, reg, M("2024-04-01"), kpis=list(TARGETS))
+    with pytest.raises(ValueError, match="표본 외"):
+        predict_for_month(target_panel, reg, "예금총잔액", M("2024-04-01"))
+    # 학습 범위를 모르는 옛 모델은 검사하지 않는다
+    fm.label_end = None
+    assert len(predict_for_month(target_panel, reg, "예금총잔액", M("2024-04-01"))) == 6
 
 
 def _selection(tmp_path):

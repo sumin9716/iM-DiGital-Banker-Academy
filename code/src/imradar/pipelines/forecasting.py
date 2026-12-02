@@ -134,6 +134,18 @@ def as_lgbm_forecast(model_entry: ModelEntry, kpi: str, horizon: int) -> Optiona
     return None
 
 
+def check_out_of_sample(entry: ModelEntry, month, label: str = "") -> None:
+    """학습 모델이 대상 월 month의 라벨을 학습했으면 ValueError. 기준선과 학습 범위를 모르는 옛 모델은 통과."""
+    if entry["type"] != "lgbm":
+        return
+    label_end = getattr(entry["model"], "label_end", None)
+    if label_end is not None and pd.Timestamp(label_end) >= pd.Timestamp(month):
+        raise ValueError(
+            f"{label}: 학습 라벨이 {label_end}까지라 {_month_str(month)} 예측은 표본 외가 아닙니다. "
+            "경보에는 TrainResult.asof를 쓰세요."
+        )
+
+
 def predict_for_month(
     panel_fe: pd.DataFrame,
     registry: ModelRegistry,
@@ -141,14 +153,16 @@ def predict_for_month(
     month: pd.Timestamp,
     horizon: int = 1,
 ) -> Optional[pd.DataFrame]:
-    """대상 월 month의 예측: month - horizon 행에 (kpi, horizon) 항목을 적용한 원 단위 값. 항목이 없으면 None.
+    """대상 월 month의 표본 외 예측: month - horizon 행에 (kpi, horizon) 항목을 적용한 원 단위 값. 없으면 None.
 
-    기준선이면 지속성 y(month-h), 계절 나이브 y(month-12). 경보에는 TrainResult.asof를 넘겨야 대상 월이 표본 외다.
+    기준선이면 지속성 y(month-h), 계절 나이브 y(month-12). 학습 모델이 month의 라벨을 학습했으면
+    ValueError(check_out_of_sample). 경보에는 TrainResult.asof를 넘긴다.
     반환 열: segment_id, month(=대상 월), pred_{kpi}
     """
     entry = registry.get((kpi, horizon))
     if entry is None:
         return None
+    check_out_of_sample(entry, month, label=f"{kpi} h={horizon}")
     base_rows = panel_fe[panel_fe["month"] == month_add(month, -horizon)]
     y_hat = predict_model(entry, base_rows, panel=panel_fe)
     return pd.DataFrame({
@@ -156,6 +170,38 @@ def predict_for_month(
         "month": month,
         f"pred_{kpi}": inverse_target_col(_entry_target_col(entry), y_hat),
     })
+
+
+def forecasts_for_month(
+    panel_fe: pd.DataFrame,
+    registry: ModelRegistry,
+    month: pd.Timestamp,
+    kpis=None,
+    horizon: int = 1,
+) -> pd.DataFrame:
+    """대상 월 month의 KPI별 표본 외 예측(경보 단계 입력). FORECAST_COLS 긴 형식, base_month = month - horizon.
+
+    kpis 기본은 레지스트리의 KPI 전부. 항목이 없는 KPI는 빠진다. 세그먼트는 base_month의 패널 행 전부.
+    """
+    month = pd.Timestamp(month)
+    kpis = list(dict.fromkeys(k for k, h in registry if h == horizon)) if kpis is None else list(kpis)
+    parts = []
+    for kpi in kpis:
+        got = predict_for_month(panel_fe, registry, kpi, month, horizon)
+        if got is None:
+            continue
+        parts.append(pd.DataFrame({
+            "segment_id": got["segment_id"].to_numpy(),
+            "base_month": month_add(month, -horizon),
+            "target_month": month,
+            "horizon": int(horizon),
+            "kpi": kpi,
+            "pred": got[f"pred_{kpi}"].to_numpy(),
+            "model_type": model_label(registry[(kpi, horizon)]),
+        }))
+    if not parts:
+        return pd.DataFrame(columns=FORECAST_COLS)
+    return pd.concat(parts, ignore_index=True)[FORECAST_COLS]
 
 
 def _load_pickle(path: str) -> Any:

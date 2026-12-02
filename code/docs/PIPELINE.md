@@ -27,7 +27,7 @@
 | FX | `fx.build_fx(panel_fe, external_dir)` | 일별 환율 파일, 없으면 패널 `usd_krw_*` | `FxResult(regime, scores, summary)` |
 | 8 출력 | `render.render_outputs(RenderInputs, out_dir, manifest)` | 위 결과(메모리) | 대시보드 00~03·05, PDF |
 
-예측 한 번은 `forecasting.predict_model(entry, df, panel=)`(학습 대상 척도. 계절 나이브는 1년 전 값을 `panel`에서 찾음), 대상 월 m의 원 단위 예측은 `forecasting.predict_for_month(panel_fe, registry, kpi, m, horizon)`(m − h 행에 적용. 기준선이면 h=1에서 y(m−1) 또는 y(m−12). `alerting.predict_for_month`는 이 함수를 부름)입니다. 경보에 `tr.asof`를 넘기면 m의 라벨을 학습하지 않은 표본 외 예측입니다. 예측 평가와 롤링 원점 백테스트는 아래 '평가와 백테스트'의 `imradar.eval`을 씁니다.
+예측 한 번은 `forecasting.predict_model(entry, df, panel=)`(학습 대상 척도. 계절 나이브는 1년 전 값을 `panel`에서 찾음)입니다. 경보 단계가 쓰는 대상 월 m의 표본 외 예측은 `forecasting.forecasts_for_month(panel_fe, tr.asof, m, kpis=, horizon=1)`(아래 `forecasts`와 같은 긴 형식 열, `base_month` = m − h, 세그먼트는 m − h 패널 행 전부)이고, KPI 하나는 `forecasting.predict_for_month(panel_fe, registry, kpi, m, horizon)`(열 `segment_id`, `month`, `pred_{kpi}`. `alerting.predict_for_month`는 이 함수를 부름)입니다. m − h 행에 항목을 적용하며 기준선이면 지속성 y(m−h), 계절 나이브 y(m−12)입니다. 학습 모델의 `label_end`가 m 이후면(예: `tr.prod`를 넘김) 표본 외가 아니므로 `ValueError`로 멈춥니다(`forecasting.check_out_of_sample`. `label_end`가 없는 옛 pkl은 검사하지 않음). 예측 평가와 롤링 원점 백테스트는 아래 '평가와 백테스트'의 `imradar.eval`을 씁니다.
 
 ## 데이터 계약
 
