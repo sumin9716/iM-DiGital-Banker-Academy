@@ -137,84 +137,29 @@ def predict_next(
     *,
     segment_meta: pd.DataFrame,
 ) -> pd.DataFrame:
-    """패널 마지막 달 행으로 다음 1~3개월을 예측한다.
+    """패널 마지막 달 행으로 다음 1~3개월을 예측한다. 예측은 모델 출력을 원 척도로 되돌린 값 그대로다(사후 보정 없음).
 
     반환: segment_id, pred_month, KPI별 원 단위 예측 열(KPI 이름). pred_month마다 세그먼트 한 행.
     """
-
-    # 세그먼트별 최근 6개월 평균(원 단위). 예측 보정에 쓴다.
-    scale_factors = {}
-    for kpi in model_targets.keys():
-        if kpi not in panel_fe.columns:
-            continue
-        recent_months = sorted(panel_fe["month"].unique())[-6:]
-        recent_data = panel_fe[panel_fe["month"].isin(recent_months)]
-        scale_factors[kpi] = recent_data.groupby("segment_id")[kpi].mean().to_dict()
-
     last_month = panel_fe["month"].max()
-    latest_rows = panel_fe[panel_fe["month"] == last_month].copy()
-    forecasts = []
+    latest_rows = panel_fe[panel_fe["month"] == last_month]
+    per_kpi = []
     for kpi in model_targets:
+        frames = []
         for h in cfg.horizons:
             model_entry = registry.get((kpi, h))
             if model_entry is None:
                 continue
-            y_hat = predict_model(model_entry, latest_rows)
-            y_raw = inverse_target_transform(kpi, y_hat)
-
-            # 스케일 보정: 예측값이 최근 평균 대비 너무 작거나 크면 보정
-            if kpi in scale_factors:
-                seg_means = scale_factors[kpi]
-                for i, seg_id in enumerate(latest_rows["segment_id"].values):
-                    if seg_id in seg_means:
-                        hist_mean = seg_means[seg_id]
-                        if hist_mean > 1 and y_raw[i] > 0:
-                            if y_raw[i] < hist_mean * 0.3:
-                                y_raw[i] = hist_mean * 0.8
-                            elif y_raw[i] > hist_mean * 3.0:
-                                y_raw[i] = hist_mean * 1.3
-
-            forecasts.append(pd.DataFrame({
+            frames.append(pd.DataFrame({
                 "segment_id": latest_rows["segment_id"].values,
                 "pred_month": month_add(last_month, h),
-                kpi: y_raw,
+                kpi: inverse_target_transform(kpi, predict_model(model_entry, latest_rows)),
             }))
-
-    if not forecasts:
+        if frames:
+            per_kpi.append(pd.concat(frames, ignore_index=True))
+    if not per_kpi:
         return pd.DataFrame()
-
-    fc = forecasts[0]
-    for t in forecasts[1:]:
+    fc = per_kpi[0]
+    for t in per_kpi[1:]:
         fc = fc.merge(t, on=["segment_id", "pred_month"], how="outer")
-
-    # 전체 합계 스케일 보정: 예측 합계가 마지막 달 실적 합계와 크게 다르면 비례 조정
-    last_month_data = panel_fe[panel_fe["month"] == last_month]
-    for kpi in model_targets.keys():
-        kpi_cols_in_fc = [c for c in fc.columns if c.startswith(kpi)]
-        if not kpi_cols_in_fc:
-            continue
-        actual_sum = last_month_data[kpi].sum()
-        for kpi_col in kpi_cols_in_fc:
-            pred_sum = fc[kpi_col].sum()
-            if pred_sum > 0 and actual_sum > 0:
-                ratio = actual_sum / pred_sum
-                if ratio > 1.3:
-                    scale_factor = min(ratio, 2.5) * 0.95
-                    fc[kpi_col] *= scale_factor
-                    print(f"     {kpi_col}: 스케일 보정 적용 (x{scale_factor:.2f})")
-                elif ratio < 0.7:
-                    scale_factor = max(ratio, 0.5) * 1.05
-                    fc[kpi_col] *= scale_factor
-                    print(f"     {kpi_col}: 스케일 보정 적용 (x{scale_factor:.2f})")
-
-    # horizon별 병합에서 생긴 KPI_x, KPI_y 열을 KPI 열 하나로 합친다(앞 열의 결측이 아닌 값 우선)
-    for kpi in model_targets.keys():
-        cols_x = [c for c in fc.columns if c == f"{kpi}_x"]
-        cols_y = [c for c in fc.columns if c == f"{kpi}_y"]
-        if cols_x or cols_y:
-            all_cols = ([kpi] if kpi in fc.columns else []) + cols_x + cols_y
-            if len(all_cols) > 1:
-                fc[kpi] = fc[all_cols].bfill(axis=1).iloc[:, 0]
-                fc = fc.drop(columns=[c for c in all_cols if c != kpi], errors="ignore")
-                print(f"     Merged {all_cols} → {kpi}")
     return fc
