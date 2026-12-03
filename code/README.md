@@ -4,7 +4,7 @@
 
 ## 설치
 
-Python 3.10 이상이 필요합니다. 테스트와 전체 실행을 확인한 환경은 Python 3.13입니다.
+테스트와 전체 실행을 확인한 환경은 Python 3.13입니다. `requirements-lock.txt`의 고정 버전(SciPy 1.18.1, NumPy 2.3.5 등)은 Python 3.12 이상에서만 설치됩니다.
 
 ```bash
 python -m venv .venv
@@ -56,7 +56,7 @@ python scripts/run_mvp.py --raw_csv <iMbank_data.csv.csv 경로> --external_dir 
 | `--train_end` | `--test_start` 직전 달 | 평가용 모델(`models/eval`)의 마지막 학습 원점월(YYYYMM). `--test_start` 이후면 멈춥니다. 운영용 모델(`models/prod`)은 라벨이 있는 모든 행으로 학습합니다 |
 | `--test_start`, `--test_end` | `202401`, `202412` | 홀드아웃 지표(`forecast_metrics.csv`)의 원점월 범위(YYYYMM) |
 | `--topn_watchlist` | `50` | 워치리스트 건수 |
-| `--external_dir` / `--use_external` | 없음 | 외부 지표 폴더와 사용 여부 |
+| `--external_dir` / `--use_external` | 없음 | 외부 지표 폴더. `--external_dir`를 주면 외부 지표를 씁니다. `--use_external`만 주면 기본 위치에서 폴더를 찾습니다 |
 | `--strict` | 꺼짐 | 실패해도 넘어가는 단계(대시보드, PDF, FX)가 실패하면 오류로 멈춥니다 |
 | `--overwrite_panel` | 꺼짐 | 패널 모드에서 입력 패널과 같은 경로에 다시 계산한 패널을 씁니다 |
 
@@ -76,8 +76,9 @@ python scripts/backtest_alerts.py --out_dir <폴더> --predictions <폴더>/back
 # 추천: 기준월 2024-01~2024-11, 다음 달 실측 방향으로 채점
 python scripts/backtest_reco.py --out_dir <폴더> --n_random 200 --predictions <예측 표 parquet ...>
 # 저장된 평가용 모델과 기준선 재평가 → <out_csv>
-python scripts/evaluate_models.py --model_dir <출력 폴더>/models --out_csv <폴더>/model_evaluation.csv
-# 드리프트(PSI): 마지막 달과 직전 6개월 비교 → outputs/monitoring/
+python scripts/evaluate_models.py --panel_path <출력 폴더>/segment_panel.parquet --model_dir <출력 폴더>/models \
+  --out_csv <폴더>/model_evaluation.csv
+# 드리프트(PSI): 마지막 달과 직전 6개월 비교 → <폴더>(기본 outputs/monitoring/)
 python scripts/monitoring_report.py --out_dir <폴더>
 ```
 
@@ -107,7 +108,7 @@ python scripts/monitoring_report.py --out_dir <폴더>
 | 경로 | 만든 코드 | 내용 |
 |------|-----------|------|
 | `outputs/segment_panel.parquet` | 제출 당시 `run_mvp.py` | 세그먼트-월 패널(v1 피처) |
-| `outputs/models/lgbm_{KPI}_h{1,2,3}.pkl` | 제출 당시 `run_mvp.py` | LightGBM 18개(v1 피처). 현재 코드에서 `--skip_train`으로는 피처 버전이 달라 멈춥니다. `evaluate_models.py`로는 평가할 수 있습니다 |
+| `outputs/models/lgbm_{KPI}_h{1,2,3}.pkl` | 제출 당시 `run_mvp.py` | LightGBM 18개(v1 피처). 현재 코드의 `--skip_train`으로는 쓸 수 없습니다. 선택표와 `eval`·`asof`·`prod` 폴더 구조가 없어 먼저 멈추고, 구조를 맞춰도 피처 버전(v1)이 달라 멈춥니다. `evaluate_models.py`로는 평가할 수 있습니다 |
 | `outputs/dashboard/00~03, 05` | 제출 당시 `run_mvp.py` | 경영 요약, 전체 현황, 성장 예측, 리스크 워치리스트, FX 레이더 |
 | `outputs/dashboard/06_performance_summary.html` | 제출 당시 `imradar.pipelines.performance_dashboard` | 모델 성과 종합 |
 | `outputs/dashboard/04_actions.html`, `index.html` | 생성 코드 없음 | 액션 목록, 대시보드 목차 |

@@ -26,13 +26,13 @@ python scripts/auto_retrain.py \
 |------|--------|------|
 | `--raw_csv` | 필수 | 은행 원본 CSV |
 | `--external_dir` | 필수 | 외부 지표 폴더 |
-| `--use_external` | 꺼짐 | 외부 지표를 패널에 병합 |
+| `--use_external` | 꺼짐 | `run_mvp.py`에 그대로 넘깁니다. `--external_dir`(필수)를 주면 이 옵션 없이도 외부 지표를 병합하므로 실제 효과는 없습니다 |
 | `--omp_threads` | 1 | 하위 스크립트의 `OMP_NUM_THREADS`(LightGBM 스레드 수) |
 
 주의할 점:
 
 - `outputs/`에 쓰므로 커밋된 패널·대시보드·PDF를 덮어씁니다.
-- 커밋된 선택표는 커밋 패널(2022-01~2024-12)로 고른 것입니다. 기간이나 원본이 바뀌면 `scripts/backtest_models.py --registry_json outputs/models/model_registry.json`으로 선택표를 다시 만듭니다.
+- 커밋된 선택표는 커밋 패널(2022-01~2024-12)로 고른 것입니다. 기간이나 원본이 바뀌면 `scripts/backtest_models.py --panel_path outputs/segment_panel.parquet --out_dir <폴더> --registry_json outputs/models/model_registry.json`으로 선택표를 다시 만듭니다(`--out_dir`를 빼면 커밋된 `outputs/backtest/` 요약을 덮어씀).
 - `outputs/models/`는 `code/.gitignore` 대상이라 새로 만든 모델과 선택표는 커밋되지 않습니다.
 
 ## 2. 드리프트 점검만
