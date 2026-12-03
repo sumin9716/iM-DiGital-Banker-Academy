@@ -316,7 +316,7 @@ def generate_performance_summary_html(
                 <th>Horizon</th>
                 <th>R²</th>
                 <th>R² 시각화</th>
-                <th>SMAPE</th>
+                <th>WAPE 모델 / 지속성</th>
                 <th>RMSE</th>
             </tr>
         """)
@@ -325,6 +325,9 @@ def generate_performance_summary_html(
             r2 = row.get('r2', 0)
             r2_pct = max(0, min(100, r2 * 100))
             r2_class = "r2-excellent" if r2 >= 0.9 else ("r2-good" if r2 >= 0.8 else ("r2-warning" if r2 >= 0.6 else "r2-poor"))
+            # 원화 WAPE(evaluate_forecast의 wape, wape_naive). 이 열이 없는 이전 CSV는 '-'
+            wape, wape_naive = row.get('wape'), row.get('wape_naive')
+            wape_txt = f"{wape:.3f} / {wape_naive:.3f}" if pd.notna(wape) and pd.notna(wape_naive) else "-"
 
             html_parts.append(f"""
             <tr>
@@ -336,7 +339,7 @@ def generate_performance_summary_html(
                         <div class="fill {r2_class}" style="width: {r2_pct}%;"></div>
                     </div>
                 </td>
-                <td>{row.get('smape', 0):.2f}</td>
+                <td>{wape_txt}</td>
                 <td>{row.get('rmse', 0):.3f}</td>
             </tr>
             """)

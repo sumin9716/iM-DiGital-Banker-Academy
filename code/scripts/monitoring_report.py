@@ -1,3 +1,9 @@
+"""패널 드리프트 보고서(PSI). 기준 구간(직전 reference_months개월) 분위수로 정한 공통 경계로 현재 월과 비교한다.
+
+월 안에서 값이 하나뿐인 열(거시지표·달력·시간 인덱스)은 세그먼트 분포가 없어 PSI 대상에서 빼고 '월 상수 열'로
+따로 세며, 달마다 구조적으로 늘어나는 열(--exclude, 기본 segment_age)도 뺀다.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -28,6 +34,7 @@ def main() -> None:
     parser.add_argument("--reference_months", type=int, default=6)
     parser.add_argument("--current_month", default=None, help="YYYY-MM (optional)")
     parser.add_argument("--bins", type=int, default=10)
+    parser.add_argument("--exclude", default="segment_age", help="PSI에서 뺄 구조적 증가 열(쉼표 구분)")
     args = parser.parse_args()
 
     panel_path = Path(args.panel_path)
@@ -57,6 +64,8 @@ def main() -> None:
         reference_mask=reference_mask,
         cols=numeric_cols,
         bins=args.bins,
+        month_col="month",
+        exclude=[c.strip() for c in args.exclude.split(",") if c.strip()],
     )
 
     out_dir = Path(args.out_dir)
@@ -68,6 +77,9 @@ def main() -> None:
     summary.update({
         "current_month": current_month.strftime("%Y-%m-%d"),
         "reference_start": ref_start.strftime("%Y-%m-%d"),
+        "binning": "reference_quantile_common_edges",
+        "excluded_columns": sorted(report.loc[report["status"] == "excluded", "column"]),
+        "top_psi": report[report["status"] == "ok"].head(10)[["column", "psi"]].round(4).to_dict("records"),
     })
     with open(out_dir / "monitoring_summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)

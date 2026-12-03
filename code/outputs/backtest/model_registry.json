@@ -1,0 +1,1141 @@
+{
+ "created_at": "2026-12-02T12:00:27Z",
+ "feature_version": "v2",
+ "rule": "KPI × horizon마다 학습 모델 중 통합(창 합산) 원화 WAPE가 가장 낮은 모델이 최선 기준선(지속성·계절 나이브 중 통합 WAPE가 낮은 쪽)보다 통합 WAPE가 낮고 학습 종료월 창의 과반에서 기준선보다 WAPE가 낮으면 채택, 아니면 그 기준선",
+ "metric": "wape",
+ "subset": "all",
+ "train_ends": [
+  "2023-09",
+  "2023-12",
+  "2024-03",
+  "2024-06"
+ ],
+ "window": 3,
+ "embargo": "label_month <= train_end + 1",
+ "candidates": [
+  "persistence",
+  "seasonal_naive",
+  "lgbm_level_log",
+  "lgbm_delta_log",
+  "lgbm_delta_raw_l1"
+ ],
+ "panel_path": "outputs/segment_panel.parquet",
+ "models": [
+  {
+   "kpi": "예금총잔액",
+   "horizon": 1,
+   "target_col": "log1p_예금총잔액",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.203826,
+   "ref_model": "persistence",
+   "ref_wape": 0.206504,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.203826,
+   "best_learned_windows_won": 4,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.301925,
+     "sum_ratio": 0.943524,
+     "r2": 0.848062,
+     "obs_wape": 0.30062,
+     "pos_medae_log": 0.455792,
+     "pos_win_rate": 0.476547,
+     "windows_won": 0
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.203826,
+     "sum_ratio": 1.015958,
+     "r2": 0.821901,
+     "obs_wape": 0.20205,
+     "pos_medae_log": 0.404408,
+     "pos_win_rate": 0.499343,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.439781,
+     "sum_ratio": 0.710781,
+     "r2": 0.843739,
+     "obs_wape": 0.438674,
+     "pos_medae_log": 0.486738,
+     "pos_win_rate": 0.45097,
+     "windows_won": 0
+    },
+    "persistence": {
+     "wape": 0.206504,
+     "sum_ratio": 1.021639,
+     "r2": 0.805972,
+     "obs_wape": 0.204514,
+     "pos_medae_log": 0.346871,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.711713,
+     "sum_ratio": 0.872755,
+     "r2": 0.549329,
+     "obs_wape": 0.687432,
+     "pos_medae_log": 0.804645,
+     "pos_win_rate": 0.276717,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "예금총잔액",
+   "horizon": 2,
+   "target_col": "log1p_예금총잔액",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.274768,
+   "ref_model": "persistence",
+   "ref_wape": 0.279052,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.274768,
+   "best_learned_windows_won": 4,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.351578,
+     "sum_ratio": 0.922804,
+     "r2": 0.803001,
+     "obs_wape": 0.349884,
+     "pos_medae_log": 0.56538,
+     "pos_win_rate": 0.49992,
+     "windows_won": 1
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.274768,
+     "sum_ratio": 1.053345,
+     "r2": 0.76782,
+     "obs_wape": 0.271677,
+     "pos_medae_log": 0.530245,
+     "pos_win_rate": 0.507239,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.463457,
+     "sum_ratio": 0.804757,
+     "r2": 0.801819,
+     "obs_wape": 0.461988,
+     "pos_medae_log": 0.595869,
+     "pos_win_rate": 0.471838,
+     "windows_won": 0
+    },
+    "persistence": {
+     "wape": 0.279052,
+     "sum_ratio": 1.059681,
+     "r2": 0.732162,
+     "obs_wape": 0.275418,
+     "pos_medae_log": 0.481095,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.664812,
+     "sum_ratio": 0.936142,
+     "r2": 0.541496,
+     "obs_wape": 0.642454,
+     "pos_medae_log": 0.81698,
+     "pos_win_rate": 0.333333,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "예금총잔액",
+   "horizon": 3,
+   "target_col": "log1p_예금총잔액",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.320351,
+   "ref_model": "persistence",
+   "ref_wape": 0.323824,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.320351,
+   "best_learned_windows_won": 4,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.383866,
+     "sum_ratio": 1.016153,
+     "r2": 0.775788,
+     "obs_wape": 0.382162,
+     "pos_medae_log": 0.599163,
+     "pos_win_rate": 0.508863,
+     "windows_won": 1
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.320351,
+     "sum_ratio": 1.099442,
+     "r2": 0.733081,
+     "obs_wape": 0.31698,
+     "pos_medae_log": 0.545302,
+     "pos_win_rate": 0.534601,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.495978,
+     "sum_ratio": 0.75394,
+     "r2": 0.773782,
+     "obs_wape": 0.494513,
+     "pos_medae_log": 0.633134,
+     "pos_win_rate": 0.488223,
+     "windows_won": 1
+    },
+    "persistence": {
+     "wape": 0.323824,
+     "sum_ratio": 1.106865,
+     "r2": 0.689929,
+     "obs_wape": 0.319891,
+     "pos_medae_log": 0.529518,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.626957,
+     "sum_ratio": 1.007543,
+     "r2": 0.537199,
+     "obs_wape": 0.605761,
+     "pos_medae_log": 0.818256,
+     "pos_win_rate": 0.36034,
+     "windows_won": 1
+    }
+   }
+  },
+  {
+   "kpi": "대출총잔액",
+   "horizon": 1,
+   "target_col": "log1p_대출총잔액",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.156487,
+   "ref_model": "persistence",
+   "ref_wape": 0.156877,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.156487,
+   "best_learned_windows_won": 4,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.183884,
+     "sum_ratio": 0.925089,
+     "r2": 0.819153,
+     "obs_wape": 0.17528,
+     "pos_medae_log": 0.314188,
+     "pos_win_rate": 0.266267,
+     "windows_won": 0
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.156487,
+     "sum_ratio": 0.996372,
+     "r2": 0.785345,
+     "obs_wape": 0.140328,
+     "pos_medae_log": 0.056161,
+     "pos_win_rate": 0.364732,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.230347,
+     "sum_ratio": 0.887061,
+     "r2": 0.815436,
+     "obs_wape": 0.221551,
+     "pos_medae_log": 0.327375,
+     "pos_win_rate": 0.238188,
+     "windows_won": 0
+    },
+    "persistence": {
+     "wape": 0.156877,
+     "sum_ratio": 0.998737,
+     "r2": 0.781991,
+     "obs_wape": 0.140631,
+     "pos_medae_log": 0.036581,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.397858,
+     "sum_ratio": 0.961055,
+     "r2": 0.355441,
+     "obs_wape": 0.363797,
+     "pos_medae_log": 0.5836,
+     "pos_win_rate": 0.13508,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "대출총잔액",
+   "horizon": 2,
+   "target_col": "log1p_대출총잔액",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.198188,
+   "ref_model": "persistence",
+   "ref_wape": 0.199374,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.198188,
+   "best_learned_windows_won": 3,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.21829,
+     "sum_ratio": 0.903709,
+     "r2": 0.75383,
+     "obs_wape": 0.206795,
+     "pos_medae_log": 0.433214,
+     "pos_win_rate": 0.298521,
+     "windows_won": 0
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.198188,
+     "sum_ratio": 0.983543,
+     "r2": 0.684007,
+     "obs_wape": 0.176376,
+     "pos_medae_log": 0.151798,
+     "pos_win_rate": 0.379544,
+     "windows_won": 3
+    },
+    "lgbm_level_log": {
+     "wape": 0.27013,
+     "sum_ratio": 0.862188,
+     "r2": 0.748912,
+     "obs_wape": 0.259179,
+     "pos_medae_log": 0.445208,
+     "pos_win_rate": 0.279806,
+     "windows_won": 0
+    },
+    "persistence": {
+     "wape": 0.199374,
+     "sum_ratio": 0.995556,
+     "r2": 0.687447,
+     "obs_wape": 0.175761,
+     "pos_medae_log": 0.096943,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.39543,
+     "sum_ratio": 0.960405,
+     "r2": 0.338346,
+     "obs_wape": 0.357001,
+     "pos_medae_log": 0.581311,
+     "pos_win_rate": 0.184535,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "대출총잔액",
+   "horizon": 3,
+   "target_col": "log1p_대출총잔액",
+   "candidate": "persistence",
+   "type": "naive",
+   "target_mode": null,
+   "pooled_wape": 0.223494,
+   "ref_model": "persistence",
+   "ref_wape": 0.223494,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.223501,
+   "best_learned_windows_won": 3,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.241489,
+     "sum_ratio": 0.886125,
+     "r2": 0.71288,
+     "obs_wape": 0.229216,
+     "pos_medae_log": 0.513821,
+     "pos_win_rate": 0.321227,
+     "windows_won": 0
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.223501,
+     "sum_ratio": 0.975689,
+     "r2": 0.634542,
+     "obs_wape": 0.199472,
+     "pos_medae_log": 0.227793,
+     "pos_win_rate": 0.386727,
+     "windows_won": 3
+    },
+    "lgbm_level_log": {
+     "wape": 0.290794,
+     "sum_ratio": 0.874024,
+     "r2": 0.701455,
+     "obs_wape": 0.279067,
+     "pos_medae_log": 0.54504,
+     "pos_win_rate": 0.293615,
+     "windows_won": 0
+    },
+    "persistence": {
+     "wape": 0.223494,
+     "sum_ratio": 0.992902,
+     "r2": 0.629358,
+     "obs_wape": 0.196761,
+     "pos_medae_log": 0.148174,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.399138,
+     "sum_ratio": 0.960402,
+     "r2": 0.331613,
+     "obs_wape": 0.35994,
+     "pos_medae_log": 0.576169,
+     "pos_win_rate": 0.221447,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "카드총사용",
+   "horizon": 1,
+   "target_col": "log1p_카드총사용",
+   "candidate": "lgbm_delta_log",
+   "type": "lgbm",
+   "target_mode": "delta_log",
+   "pooled_wape": 0.420333,
+   "ref_model": "persistence",
+   "ref_wape": 0.467414,
+   "best_learned": "lgbm_delta_log",
+   "best_learned_wape": 0.420333,
+   "best_learned_windows_won": 3,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.420333,
+     "sum_ratio": 0.813445,
+     "r2": 0.872557,
+     "obs_wape": 0.414441,
+     "pos_medae_log": 0.289227,
+     "pos_win_rate": 0.555566,
+     "windows_won": 3
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.429882,
+     "sum_ratio": 0.885224,
+     "r2": 0.829921,
+     "obs_wape": 0.42414,
+     "pos_medae_log": 0.320831,
+     "pos_win_rate": 0.51846,
+     "windows_won": 3
+    },
+    "lgbm_level_log": {
+     "wape": 0.448985,
+     "sum_ratio": 0.73064,
+     "r2": 0.849177,
+     "obs_wape": 0.443872,
+     "pos_medae_log": 0.334558,
+     "pos_win_rate": 0.4866,
+     "windows_won": 3
+    },
+    "persistence": {
+     "wape": 0.467414,
+     "sum_ratio": 0.994743,
+     "r2": 0.831506,
+     "obs_wape": 0.458894,
+     "pos_medae_log": 0.295074,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.753531,
+     "sum_ratio": 0.728819,
+     "r2": 0.407467,
+     "obs_wape": 0.72256,
+     "pos_medae_log": 0.683097,
+     "pos_win_rate": 0.271083,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "카드총사용",
+   "horizon": 2,
+   "target_col": "log1p_카드총사용",
+   "candidate": "lgbm_delta_log",
+   "type": "lgbm",
+   "target_mode": "delta_log",
+   "pooled_wape": 0.438145,
+   "ref_model": "persistence",
+   "ref_wape": 0.540121,
+   "best_learned": "lgbm_delta_log",
+   "best_learned_wape": 0.438145,
+   "best_learned_windows_won": 4,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.438145,
+     "sum_ratio": 0.855043,
+     "r2": 0.846126,
+     "obs_wape": 0.430508,
+     "pos_medae_log": 0.318085,
+     "pos_win_rate": 0.552309,
+     "windows_won": 4
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.4842,
+     "sum_ratio": 0.923256,
+     "r2": 0.824972,
+     "obs_wape": 0.475192,
+     "pos_medae_log": 0.313365,
+     "pos_win_rate": 0.555877,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.509013,
+     "sum_ratio": 0.666204,
+     "r2": 0.84158,
+     "obs_wape": 0.501815,
+     "pos_medae_log": 0.352847,
+     "pos_win_rate": 0.491852,
+     "windows_won": 3
+    },
+    "persistence": {
+     "wape": 0.540121,
+     "sum_ratio": 1.003438,
+     "r2": 0.797332,
+     "obs_wape": 0.527591,
+     "pos_medae_log": 0.316442,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.7312,
+     "sum_ratio": 0.808594,
+     "r2": 0.502583,
+     "obs_wape": 0.697343,
+     "pos_medae_log": 0.599746,
+     "pos_win_rate": 0.32157,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "카드총사용",
+   "horizon": 3,
+   "target_col": "log1p_카드총사용",
+   "candidate": "persistence",
+   "type": "naive",
+   "target_mode": null,
+   "pooled_wape": 0.520384,
+   "ref_model": "persistence",
+   "ref_wape": 0.520384,
+   "best_learned": "lgbm_delta_log",
+   "best_learned_wape": 0.489886,
+   "best_learned_windows_won": 2,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.489886,
+     "sum_ratio": 0.866324,
+     "r2": 0.822141,
+     "obs_wape": 0.479588,
+     "pos_medae_log": 0.357716,
+     "pos_win_rate": 0.517245,
+     "windows_won": 2
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.491849,
+     "sum_ratio": 0.955918,
+     "r2": 0.792965,
+     "obs_wape": 0.47754,
+     "pos_medae_log": 0.32868,
+     "pos_win_rate": 0.540631,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.499107,
+     "sum_ratio": 0.678532,
+     "r2": 0.821873,
+     "obs_wape": 0.488861,
+     "pos_medae_log": 0.362768,
+     "pos_win_rate": 0.510268,
+     "windows_won": 2
+    },
+    "persistence": {
+     "wape": 0.520384,
+     "sum_ratio": 1.012757,
+     "r2": 0.766571,
+     "obs_wape": 0.503602,
+     "pos_medae_log": 0.331112,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.7486,
+     "sum_ratio": 0.836948,
+     "r2": 0.500214,
+     "obs_wape": 0.713158,
+     "pos_medae_log": 0.586901,
+     "pos_win_rate": 0.337329,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "디지털거래금액",
+   "horizon": 1,
+   "target_col": "log1p_디지털거래금액",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.343184,
+   "ref_model": "persistence",
+   "ref_wape": 0.357774,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.343184,
+   "best_learned_windows_won": 4,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.396979,
+     "sum_ratio": 0.832165,
+     "r2": 0.817675,
+     "obs_wape": 0.395117,
+     "pos_medae_log": 0.452867,
+     "pos_win_rate": 0.502414,
+     "windows_won": 0
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.343184,
+     "sum_ratio": 0.98257,
+     "r2": 0.773007,
+     "obs_wape": 0.339984,
+     "pos_medae_log": 0.383199,
+     "pos_win_rate": 0.54283,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.421874,
+     "sum_ratio": 0.840285,
+     "r2": 0.81838,
+     "obs_wape": 0.4201,
+     "pos_medae_log": 0.469863,
+     "pos_win_rate": 0.482442,
+     "windows_won": 0
+    },
+    "persistence": {
+     "wape": 0.357774,
+     "sum_ratio": 0.995313,
+     "r2": 0.76123,
+     "obs_wape": 0.353772,
+     "pos_medae_log": 0.390424,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.417717,
+     "sum_ratio": 1.007305,
+     "r2": 0.482107,
+     "obs_wape": 0.407895,
+     "pos_medae_log": 0.782759,
+     "pos_win_rate": 0.303076,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "디지털거래금액",
+   "horizon": 2,
+   "target_col": "log1p_디지털거래금액",
+   "candidate": "seasonal_naive",
+   "type": "seasonal_naive",
+   "target_mode": null,
+   "pooled_wape": 0.426542,
+   "ref_model": "seasonal_naive",
+   "ref_wape": 0.426542,
+   "best_learned": "lgbm_delta_log",
+   "best_learned_wape": 0.449526,
+   "best_learned_windows_won": 1,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.449526,
+     "sum_ratio": 0.818654,
+     "r2": 0.772298,
+     "obs_wape": 0.447229,
+     "pos_medae_log": 0.538287,
+     "pos_win_rate": 0.494112,
+     "windows_won": 1
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.452393,
+     "sum_ratio": 0.984975,
+     "r2": 0.715973,
+     "obs_wape": 0.447892,
+     "pos_medae_log": 0.44684,
+     "pos_win_rate": 0.539659,
+     "windows_won": 2
+    },
+    "lgbm_level_log": {
+     "wape": 0.48538,
+     "sum_ratio": 0.742873,
+     "r2": 0.770803,
+     "obs_wape": 0.483138,
+     "pos_medae_log": 0.562071,
+     "pos_win_rate": 0.47056,
+     "windows_won": 1
+    },
+    "persistence": {
+     "wape": 0.471894,
+     "sum_ratio": 1.005358,
+     "r2": 0.689393,
+     "obs_wape": 0.465859,
+     "pos_medae_log": 0.446287,
+     "pos_win_rate": 0.0,
+     "windows_won": 2
+    },
+    "seasonal_naive": {
+     "wape": 0.426542,
+     "sum_ratio": 1.021262,
+     "r2": 0.47245,
+     "obs_wape": 0.414768,
+     "pos_medae_log": 0.760674,
+     "pos_win_rate": 0.340633,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "디지털거래금액",
+   "horizon": 3,
+   "target_col": "log1p_디지털거래금액",
+   "candidate": "seasonal_naive",
+   "type": "seasonal_naive",
+   "target_mode": null,
+   "pooled_wape": 0.423535,
+   "ref_model": "seasonal_naive",
+   "ref_wape": 0.423535,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.43977,
+   "best_learned_windows_won": 2,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.44688,
+     "sum_ratio": 0.793867,
+     "r2": 0.737019,
+     "obs_wape": 0.443005,
+     "pos_medae_log": 0.582809,
+     "pos_win_rate": 0.4783,
+     "windows_won": 1
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.43977,
+     "sum_ratio": 0.979452,
+     "r2": 0.673998,
+     "obs_wape": 0.433662,
+     "pos_medae_log": 0.482671,
+     "pos_win_rate": 0.525763,
+     "windows_won": 2
+    },
+    "lgbm_level_log": {
+     "wape": 0.475833,
+     "sum_ratio": 0.778699,
+     "r2": 0.732223,
+     "obs_wape": 0.472229,
+     "pos_medae_log": 0.595315,
+     "pos_win_rate": 0.454915,
+     "windows_won": 2
+    },
+    "persistence": {
+     "wape": 0.452681,
+     "sum_ratio": 1.000015,
+     "r2": 0.638485,
+     "obs_wape": 0.444652,
+     "pos_medae_log": 0.460609,
+     "pos_win_rate": 0.0,
+     "windows_won": 2
+    },
+    "seasonal_naive": {
+     "wape": 0.423535,
+     "sum_ratio": 1.012759,
+     "r2": 0.464176,
+     "obs_wape": 0.409727,
+     "pos_medae_log": 0.742932,
+     "pos_win_rate": 0.352953,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "순유입",
+   "horizon": 1,
+   "target_col": "slog1p_순유입",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.489883,
+   "ref_model": "seasonal_naive",
+   "ref_wape": 0.537583,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.489883,
+   "best_learned_windows_won": 3,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.690803,
+     "sum_ratio": 0.572889,
+     "r2": 0.119376,
+     "obs_wape": 0.689966,
+     "pos_medae_log": 3.825835,
+     "pos_win_rate": 0.102889,
+     "windows_won": 1
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.489883,
+     "sum_ratio": 1.009172,
+     "r2": -0.222588,
+     "obs_wape": 0.488086,
+     "pos_medae_log": 4.025047,
+     "pos_win_rate": 0.163203,
+     "windows_won": 3
+    },
+    "lgbm_level_log": {
+     "wape": 0.805784,
+     "sum_ratio": 0.375089,
+     "r2": 0.118761,
+     "obs_wape": 0.805241,
+     "pos_medae_log": 3.822202,
+     "pos_win_rate": 0.10441,
+     "windows_won": 1
+    },
+    "persistence": {
+     "wape": 0.579344,
+     "sum_ratio": 1.011218,
+     "r2": -1.159428,
+     "obs_wape": 0.576482,
+     "pos_medae_log": 0.975195,
+     "pos_win_rate": 0.0,
+     "windows_won": 2
+    },
+    "seasonal_naive": {
+     "wape": 0.537583,
+     "sum_ratio": 1.071037,
+     "r2": -0.637104,
+     "obs_wape": 0.529368,
+     "pos_medae_log": 2.28288,
+     "pos_win_rate": 0.233147,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "순유입",
+   "horizon": 2,
+   "target_col": "slog1p_순유입",
+   "candidate": "seasonal_naive",
+   "type": "seasonal_naive",
+   "target_mode": null,
+   "pooled_wape": 0.542189,
+   "ref_model": "seasonal_naive",
+   "ref_wape": 0.542189,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.608623,
+   "best_learned_windows_won": 2,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.760973,
+     "sum_ratio": 0.452145,
+     "r2": 0.067573,
+     "obs_wape": 0.760399,
+     "pos_medae_log": 3.240732,
+     "pos_win_rate": 0.118303,
+     "windows_won": 1
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.608623,
+     "sum_ratio": 0.999636,
+     "r2": -0.356617,
+     "obs_wape": 0.606518,
+     "pos_medae_log": 2.922815,
+     "pos_win_rate": 0.182598,
+     "windows_won": 2
+    },
+    "lgbm_level_log": {
+     "wape": 1.014966,
+     "sum_ratio": 0.518164,
+     "r2": 0.068854,
+     "obs_wape": 1.014943,
+     "pos_medae_log": 3.412856,
+     "pos_win_rate": 0.115302,
+     "windows_won": 0
+    },
+    "persistence": {
+     "wape": 0.681209,
+     "sum_ratio": 0.999512,
+     "r2": -0.903366,
+     "obs_wape": 0.676945,
+     "pos_medae_log": 0.916291,
+     "pos_win_rate": 0.0,
+     "windows_won": 1
+    },
+    "seasonal_naive": {
+     "wape": 0.542189,
+     "sum_ratio": 1.059248,
+     "r2": -0.630125,
+     "obs_wape": 0.533308,
+     "pos_medae_log": 2.482156,
+     "pos_win_rate": 0.213459,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "순유입",
+   "horizon": 3,
+   "target_col": "slog1p_순유입",
+   "candidate": "seasonal_naive",
+   "type": "seasonal_naive",
+   "target_mode": null,
+   "pooled_wape": 0.551482,
+   "ref_model": "seasonal_naive",
+   "ref_wape": 0.551482,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.560412,
+   "best_learned_windows_won": 3,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.765458,
+     "sum_ratio": 0.544957,
+     "r2": 0.055222,
+     "obs_wape": 0.764268,
+     "pos_medae_log": 3.430334,
+     "pos_win_rate": 0.124221,
+     "windows_won": 1
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.560412,
+     "sum_ratio": 0.955196,
+     "r2": -0.299185,
+     "obs_wape": 0.557388,
+     "pos_medae_log": 2.809482,
+     "pos_win_rate": 0.208558,
+     "windows_won": 3
+    },
+    "lgbm_level_log": {
+     "wape": 0.843647,
+     "sum_ratio": 0.389129,
+     "r2": 0.050899,
+     "obs_wape": 0.84289,
+     "pos_medae_log": 3.618233,
+     "pos_win_rate": 0.116743,
+     "windows_won": 1
+    },
+    "persistence": {
+     "wape": 0.61934,
+     "sum_ratio": 0.96123,
+     "r2": -0.724315,
+     "obs_wape": 0.61393,
+     "pos_medae_log": 0.927942,
+     "pos_win_rate": 0.0,
+     "windows_won": 2
+    },
+    "seasonal_naive": {
+     "wape": 0.551482,
+     "sum_ratio": 0.992803,
+     "r2": -0.633854,
+     "obs_wape": 0.541756,
+     "pos_medae_log": 2.460809,
+     "pos_win_rate": 0.235563,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "FX총액",
+   "horizon": 1,
+   "target_col": "log1p_FX총액",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.508047,
+   "ref_model": "persistence",
+   "ref_wape": 0.589995,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.508047,
+   "best_learned_windows_won": 4,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.511738,
+     "sum_ratio": 0.858328,
+     "r2": 0.829396,
+     "obs_wape": 0.503303,
+     "pos_medae_log": 0.085697,
+     "pos_win_rate": 0.538969,
+     "windows_won": 4
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.508047,
+     "sum_ratio": 0.907308,
+     "r2": 0.808958,
+     "obs_wape": 0.504367,
+     "pos_medae_log": 0.08573,
+     "pos_win_rate": 0.503597,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.522672,
+     "sum_ratio": 0.858489,
+     "r2": 0.832615,
+     "obs_wape": 0.515078,
+     "pos_medae_log": 0.084524,
+     "pos_win_rate": 0.511391,
+     "windows_won": 4
+    },
+    "persistence": {
+     "wape": 0.589995,
+     "sum_ratio": 0.99185,
+     "r2": 0.74208,
+     "obs_wape": 0.584158,
+     "pos_medae_log": 0.084287,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.743748,
+     "sum_ratio": 1.117304,
+     "r2": 0.680891,
+     "obs_wape": 0.704849,
+     "pos_medae_log": 0.118159,
+     "pos_win_rate": 0.351319,
+     "windows_won": 1
+    }
+   }
+  },
+  {
+   "kpi": "FX총액",
+   "horizon": 2,
+   "target_col": "log1p_FX총액",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.500592,
+   "ref_model": "persistence",
+   "ref_wape": 0.568449,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.500592,
+   "best_learned_windows_won": 4,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.508499,
+     "sum_ratio": 0.863814,
+     "r2": 0.830374,
+     "obs_wape": 0.498603,
+     "pos_medae_log": 0.093974,
+     "pos_win_rate": 0.512134,
+     "windows_won": 4
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.500592,
+     "sum_ratio": 0.882498,
+     "r2": 0.822518,
+     "obs_wape": 0.496811,
+     "pos_medae_log": 0.091046,
+     "pos_win_rate": 0.505912,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.532961,
+     "sum_ratio": 0.823382,
+     "r2": 0.825966,
+     "obs_wape": 0.521411,
+     "pos_medae_log": 0.091115,
+     "pos_win_rate": 0.507156,
+     "windows_won": 3
+    },
+    "persistence": {
+     "wape": 0.568449,
+     "sum_ratio": 0.998871,
+     "r2": 0.765496,
+     "obs_wape": 0.562325,
+     "pos_medae_log": 0.093819,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.740622,
+     "sum_ratio": 1.105273,
+     "r2": 0.676566,
+     "obs_wape": 0.713674,
+     "pos_medae_log": 0.122218,
+     "pos_win_rate": 0.358432,
+     "windows_won": 0
+    }
+   }
+  },
+  {
+   "kpi": "FX총액",
+   "horizon": 3,
+   "target_col": "log1p_FX총액",
+   "candidate": "lgbm_delta_raw_l1",
+   "type": "lgbm",
+   "target_mode": "delta_raw_l1",
+   "pooled_wape": 0.499435,
+   "ref_model": "persistence",
+   "ref_wape": 0.601026,
+   "best_learned": "lgbm_delta_raw_l1",
+   "best_learned_wape": 0.499435,
+   "best_learned_windows_won": 4,
+   "n_windows": 4,
+   "evidence": {
+    "lgbm_delta_log": {
+     "wape": 0.511304,
+     "sum_ratio": 0.832522,
+     "r2": 0.824525,
+     "obs_wape": 0.500838,
+     "pos_medae_log": 0.099972,
+     "pos_win_rate": 0.543055,
+     "windows_won": 4
+    },
+    "lgbm_delta_raw_l1": {
+     "wape": 0.499435,
+     "sum_ratio": 0.845409,
+     "r2": 0.803193,
+     "obs_wape": 0.496188,
+     "pos_medae_log": 0.094412,
+     "pos_win_rate": 0.529855,
+     "windows_won": 4
+    },
+    "lgbm_level_log": {
+     "wape": 0.533288,
+     "sum_ratio": 0.796119,
+     "r2": 0.820556,
+     "obs_wape": 0.519286,
+     "pos_medae_log": 0.09815,
+     "pos_win_rate": 0.53237,
+     "windows_won": 3
+    },
+    "persistence": {
+     "wape": 0.601026,
+     "sum_ratio": 0.991644,
+     "r2": 0.739382,
+     "obs_wape": 0.59582,
+     "pos_medae_log": 0.102415,
+     "pos_win_rate": 0.0,
+     "windows_won": 0
+    },
+    "seasonal_naive": {
+     "wape": 0.72101,
+     "sum_ratio": 1.060024,
+     "r2": 0.678689,
+     "obs_wape": 0.713157,
+     "pos_medae_log": 0.12189,
+     "pos_win_rate": 0.386549,
+     "windows_won": 1
+    }
+   }
+  }
+ ]
+}

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import re
 import logging
-from typing import TYPE_CHECKING, Optional, Union
+import platform
+from importlib import metadata
+from typing import TYPE_CHECKING, Dict, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -99,6 +101,16 @@ def month_add(m: pd.Timestamp, k: int) -> pd.Timestamp:
 
 
 # Value Transformations
+def safe_float(val, default: float = 0.0) -> float:
+    """숫자로 바꾸고, None·NaN·변환 불가 값이면 default. float(x or 0)은 NaN을 거르지 못한다."""
+    try:
+        if val is None or pd.isna(val):
+            return default
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
 def signed_log1p(x: np.ndarray) -> np.ndarray:
     """Signed log1p transformation for values that can be negative."""
     return np.sign(x) * np.log1p(np.abs(x))
@@ -162,3 +174,17 @@ def parse_bucket_kor_to_number(s: str) -> Optional[float]:
         return float(n)
 
     return float(n)
+
+
+_VERSIONED_PACKAGES = ("pandas", "numpy", "lightgbm", "scikit-learn", "scipy", "pyarrow", "plotly", "reportlab")
+
+
+def library_versions() -> Dict[str, Optional[str]]:
+    """실행 메타에 남길 파이썬과 주요 라이브러리 버전(설치 안 됐으면 None)."""
+    out: Dict[str, Optional[str]] = {"python": platform.python_version()}
+    for name in _VERSIONED_PACKAGES:
+        try:
+            out[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            out[name] = None
+    return out

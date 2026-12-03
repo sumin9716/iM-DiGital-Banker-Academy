@@ -5,6 +5,10 @@ from typing import Optional, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
+from imradar.config import RadarConfig
+from imradar.features.kpi import format_util_rate
+from imradar.utils import safe_float
+
 
 @dataclass
 class FXRegimeResult:
@@ -13,6 +17,8 @@ class FXRegimeResult:
     regime_labels: pd.Series  # regime label per month
     regime_stats: Optional[Dict[str, Dict]] = None  # 레짐별 통계
     transition_matrix: Optional[pd.DataFrame] = None  # 레짐 전이 확률
+    source: Optional[str] = None  # 환율 출처: "external"(일별 파일) 또는 "panel"(패널 월별 열)
+    as_of: Optional[pd.Timestamp] = None  # 레짐 표의 마지막 달(기준월)
 
 
 def compute_technical_indicators(
@@ -361,6 +367,52 @@ def forecast_regime_probability(
 
 # FX Opportunity & Risk Score
 
+# 위험 요인·추천 액션 목록을 한 칸에 이을 때의 구분자(fx_segment_scores.csv, 05 대시보드)
+FX_LIST_SEP = "; "
+
+
+def split_fx_list(value) -> List[str]:
+    """FX_LIST_SEP로 이은 문자열을 항목 목록으로."""
+    if not isinstance(value, str):
+        return []
+    return [x.strip() for x in value.split(FX_LIST_SEP.strip()) if x.strip()]
+
+# 순유입 급락: slog1p_순유입 전월 대비 차분이 이 값 이하(규모가 클 때 순유출이 약 20% 이상 커짐)
+NET_FLOW_SLOG_DROP = -0.2
+
+
+def log_change_pct(value) -> float:
+    """log1p KPI의 차분 피처(__mom·__yoy 등)를 실제 증감률(%)로. 결측은 0(변화 없음).
+
+    금액이 큰 KPI(예금·대출)에서는 log1p ≈ log라 정확하다. 1백만원 안팎인 FX에는 fx_change_pct를 쓴다.
+    """
+    return float(np.expm1(safe_float(value))) * 100.0
+
+
+# FX 변화율 분모의 하한(백만원). 점수 대상 최소 금액(RadarConfig.fx_min_amount)과 같은 값
+FX_MIN_AMOUNT = RadarConfig().fx_min_amount
+
+
+def fx_change_pct(segment_row: pd.Series, months: int, floor: float = FX_MIN_AMOUNT) -> float:
+    """FX총액의 months개월 전 대비 원값 변화율(%): (당월 - 전) / max(전, floor). 전 값이 없으면 0(변화 없음).
+
+    FX 금액은 1백만원 안팎이라 log1p 차분은 실제 변화율을 크게 줄인다(0.8 → 0.3: 실제 -63%, log1p 차분 -0.32).
+    전 값은 log1p_FX총액__lag{months}를 되돌려 읽는다.
+    """
+    prev_log = safe_float(segment_row.get(f"log1p_FX총액__lag{months}"), default=np.nan)
+    if np.isnan(prev_log):
+        return 0.0
+    prev = float(np.expm1(prev_log))
+    cur = safe_float(segment_row.get("FX총액"))
+    return (cur - prev) / max(prev, floor) * 100.0
+
+
+def _util_signal(value) -> float:
+    """한도소진율 0~1만 신호로 쓴다. 1을 넘는 값은 정의 확인 전까지 신호 없음(0)으로 본다(features.kpi 참고)."""
+    u = safe_float(value)
+    return u if 0.0 <= u <= 1.0 else 0.0
+
+
 @dataclass
 class FXSegmentScore:
     """FX 세그먼트별 기회/리스크 점수"""
@@ -413,29 +465,24 @@ def compute_fx_opportunity_score(
     scores = {}
 
     # 1. FX 규모 점수 (로그 스케일 정규화)
-    fx_total = float(segment_row.get("FX총액", 0) or 0)
+    fx_total = safe_float(segment_row.get("FX총액"))
     # 대체 컬럼: log1p_FX총액__roll3_mean → 원래 스케일로 변환
-    fx_roll3_log = float(segment_row.get("log1p_FX총액__roll3_mean", 0) or 0)
+    fx_roll3_log = safe_float(segment_row.get("log1p_FX총액__roll3_mean"))
     if fx_roll3_log > 0:
         fx_ma3 = np.expm1(fx_roll3_log)  # log1p 역변환
     else:
         fx_ma3 = fx_total
 
     if fx_ma3 > 0:
-        # 로그 스케일로 정규화 (억 단위: 0.1억 = 25점, 1억 = 50점, 10억 = 75점, 100억 = 100점)
-        log_fx = np.log10(max(fx_ma3 * 1e8, 1))  # 억원 → 원 변환
+        # FX총액은 백만원. 로그 스케일: 0.1백만원 25점, 1백만원 50점, 10백만원 75점, 100백만원 100점
+        log_fx = np.log10(max(fx_ma3 * 1e6, 1))  # 백만원 → 원
         scores["fx_size"] = min(100, max(0, (log_fx - 6) * 25 + 50))  # 6 = log10(1백만)
     else:
         scores["fx_size"] = 0
 
-    # 2. 모멘텀 점수 - 대체 컬럼 사용
-    # log1p_FX총액__mom (MoM 변화량), log1p_FX총액__yoy (YoY 변화량)
-    fx_mom_raw = float(segment_row.get("log1p_FX총액__mom", 0) or 0)
-    fx_yoy_raw = float(segment_row.get("log1p_FX총액__yoy", 0) or 0)
-
-    # log 스케일 변화량을 퍼센트로 변환 (대략 변환)
-    fx_mom = fx_mom_raw * 100  # log 변화를 % 근사
-    fx_yoy = fx_yoy_raw * 100
+    # 2. 모멘텀 점수: FX총액의 전월·전년 동월 대비 원값 변화율(%)
+    fx_mom = fx_change_pct(segment_row, 1)
+    fx_yoy = fx_change_pct(segment_row, 12)
 
     # MoM: -50% ~ +50% → 0 ~ 100
     mom_score = min(100, max(0, (fx_mom + 50) * 1))
@@ -444,19 +491,18 @@ def compute_fx_opportunity_score(
     scores["momentum"] = (mom_score * 0.6 + yoy_score * 0.4)
 
     # 3. 교차판매 기회 점수
-    util_rate = float(segment_row.get("한도소진율", 0) or 0)
-    net_inflow = float(segment_row.get("순유입", 0) or 0)
-    digital_share = float(segment_row.get("디지털비중", 0) or 0)
-    # 대체 컬럼: log1p_대출총잔액__mom
-    loan_growth_raw = float(segment_row.get("log1p_대출총잔액__mom", 0) or 0)
-    loan_growth = loan_growth_raw * 100  # log 변화를 % 근사
+    util_rate = _util_signal(segment_row.get("한도소진율"))
+    net_inflow = safe_float(segment_row.get("순유입"))
+    deposit = safe_float(segment_row.get("예금총잔액"))
+    digital_share = safe_float(segment_row.get("디지털비중"), default=np.nan)
+    loan_growth = log_change_pct(segment_row.get("log1p_대출총잔액__mom"))
 
-    # 한도소진율 높음 = 운영자금 필요 = 기회
-    util_score = min(100, util_rate * 100)
-    # 순유입 양호 = 자금력 있음
-    inflow_score = 50 + min(50, max(-50, net_inflow / 1e8 * 10))
-    # 디지털 비중 낮음 = 전환 유도 기회
-    digital_opp = max(0, (1 - digital_share) * 100)
+    # 한도소진율 높음 = 운영자금 필요 = 기회(0~1만 신호)
+    util_score = util_rate * 100
+    # 순유입 양호 = 자금력 있음: 예금 대비 순유입 비율을 tanh로 0~100에(상한 포화 없이)
+    inflow_score = 50 + 50 * float(np.tanh(net_inflow / max(deposit, FX_MIN_AMOUNT)))
+    # 디지털 비중 낮음 = 전환 유도 기회(비중을 모르면 신호 없음)
+    digital_opp = 0.0 if np.isnan(digital_share) else max(0.0, (1 - digital_share) * 100)
     # 대출 성장 = 사업 확장 신호
     loan_score = min(100, max(0, (loan_growth + 20) * 2.5))
 
@@ -508,7 +554,7 @@ def compute_fx_risk_score(
     FX Risk Score 계산 (0~100)
     
     구성요소:
-    1. FX 급감/변곡 탐지 (예측 대비 하회 + 변화점)
+    1. FX 급감 (전월·전년 대비 감소, 예측 대비 하락 경보)
     2. 스트레스 신호 결합
        - 순유입 악화 + 한도소진율 급등 + 예금 감소
     3. 레짐 연동 (High Vol에서 FX 급감은 리스크 가중)
@@ -517,7 +563,7 @@ def compute_fx_risk_score(
         segment_row: 세그먼트 데이터 (Series)
         fx_regime: 현재 환율 레짐
         fx_volatility: 변동성 레짐
-        alert_type: 알림 유형 (DROP, SPIKE, INFLECTION 등)
+        alert_type: 경보 유형 (DROP, SPIKE 등)
         weights: 각 요소별 가중치
     
     Returns:
@@ -533,11 +579,9 @@ def compute_fx_risk_score(
     scores = {}
     risk_factors = []
 
-    # 1. FX 급감/변곡 점수 - 대체 컬럼 사용
-    fx_mom_raw = float(segment_row.get("log1p_FX총액__mom", 0) or 0)
-    fx_yoy_raw = float(segment_row.get("log1p_FX총액__yoy", 0) or 0)
-    fx_mom = fx_mom_raw * 100  # log 변화를 % 근사
-    fx_yoy = fx_yoy_raw * 100
+    # 1. FX 급감 점수(원값 변화율 %)
+    fx_mom = fx_change_pct(segment_row, 1)
+    fx_yoy = fx_change_pct(segment_row, 12)
 
     decline_score = 0
     if fx_mom < -20:
@@ -557,9 +601,6 @@ def compute_fx_risk_score(
     if alert_type == "DROP":
         decline_score = min(100, decline_score + 30)
         risk_factors.append("예측 대비 급락 경보")
-    elif alert_type == "INFLECTION":
-        decline_score = min(100, decline_score + 20)
-        risk_factors.append("추세 변곡점 감지")
 
     scores["fx_decline"] = min(100, decline_score)
 
@@ -567,27 +608,25 @@ def compute_fx_risk_score(
     stress_score = 0
 
     # 순유입 악화
-    net_inflow = float(segment_row.get("순유입", 0) or 0)
-    # 대체: slog1p_순유입__mom 사용
-    net_mom_raw = float(segment_row.get("slog1p_순유입__mom", 0) or 0)
-    net_mom = net_mom_raw * 100  # log 변화를 % 근사
+    net_inflow = safe_float(segment_row.get("순유입"))
+    # slog1p 차분은 부호가 바뀔 수 있어 %로 해석하지 않고 부호·크기만 본다
+    net_change = safe_float(segment_row.get("slog1p_순유입__mom"))
     if net_inflow < 0:
         stress_score += 25
-        if net_mom < -20:
+        if net_change <= NET_FLOW_SLOG_DROP:
             stress_score += 15
             risk_factors.append("순유입 급락")
 
-    # 한도소진율 급등
-    util_rate = float(segment_row.get("한도소진율", 0) or 0)
+    # 한도소진율 높음(0~1만 신호. 1 초과는 정의 확인 전까지 점수·위험 문구에서 뺀다)
+    util_rate = _util_signal(segment_row.get("한도소진율"))
     if util_rate > 0.8:
         stress_score += 30
-        risk_factors.append(f"한도소진율 위험 ({util_rate:.0%})")
+        risk_factors.append(f"한도소진율 위험 ({format_util_rate(util_rate)})")
     elif util_rate > 0.6:
         stress_score += 15
 
-    # 예금 감소 - 대체 컬럼 사용
-    deposit_mom_raw = float(segment_row.get("log1p_예금총잔액__mom", 0) or 0)
-    deposit_mom = deposit_mom_raw * 100  # log 변화를 % 근사
+    # 예금 감소(실제 증감률 %)
+    deposit_mom = log_change_pct(segment_row.get("log1p_예금총잔액__mom"))
     if deposit_mom < -10:
         stress_score += 20
         risk_factors.append(f"예금 감소 ({deposit_mom:.1f}%)")
@@ -640,29 +679,36 @@ def compute_fx_segment_scores(
     segment_col: str = "segment_id",
     month_col: str = "month",
     alerts_df: Optional[pd.DataFrame] = None,
-    min_fx_threshold: float = 0,
+    min_fx_threshold: Optional[float] = None,
+    grade_shares: Optional[Tuple[float, ...]] = None,
 ) -> pd.DataFrame:
     """
-    모든 FX 활성 세그먼트에 대해 Opportunity/Risk Score 계산
-    
+    패널 마지막 달 FX총액이 최소 금액 이상인 세그먼트의 Opportunity/Risk Score와 우선순위 등급.
+
     Args:
         panel: 패널 데이터
-        fx_result: FX 레짐 분석 결과
+        fx_result: FX 레짐 분석 결과(regime_labels 마지막 값 = 기준월 레짐)
         segment_col: 세그먼트 컬럼
         month_col: 월 컬럼
         alerts_df: 알림 데이터 (선택)
-        min_fx_threshold: 최소 FX 금액 필터
-    
+        min_fx_threshold: 최소 FX 금액(백만원). 없으면 RadarConfig.fx_min_amount
+        grade_shares: A~D 등급 비율(combined_priority 순위 기준). 없으면 RadarConfig.fx_grade_shares
+
     Returns:
-        FX 세그먼트별 점수 DataFrame
+        FX 세그먼트별 점수 DataFrame(combined_priority 내림차순)
     """
+    cfg = RadarConfig()
+    if min_fx_threshold is None:
+        min_fx_threshold = cfg.fx_min_amount
+    if grade_shares is None:
+        grade_shares = cfg.fx_grade_shares
     # 최신 월 데이터
     latest_month = panel[month_col].max()
     latest_data = panel[panel[month_col] == latest_month].copy()
 
     # FX 활성 세그먼트 필터
     if "FX총액" in latest_data.columns:
-        fx_active = latest_data[latest_data["FX총액"] > min_fx_threshold]
+        fx_active = latest_data[pd.to_numeric(latest_data["FX총액"], errors="coerce") >= min_fx_threshold]
     else:
         fx_active = latest_data
 
@@ -720,9 +766,8 @@ def compute_fx_segment_scores(
             "stress_score": round(risk_components.get("stress_signal", 0), 1),
             "regime_risk_score": round(risk_components.get("regime_risk", 0), 1),
             "current_regime": current_regime,
-            "risk_factors": "; ".join(risk_factors[:3]) if risk_factors else "",
-            "recommended_actions": "; ".join(actions[:3]) if actions else "",
-            "priority_grade": get_fx_priority_grade(opp_score, risk_score),
+            "risk_factors": FX_LIST_SEP.join(risk_factors[:3]) if risk_factors else "",
+            "recommended_actions": FX_LIST_SEP.join(actions[:3]) if actions else "",
         })
 
     result_df = pd.DataFrame(results)
@@ -732,9 +777,25 @@ def compute_fx_segment_scores(
         result_df["opportunity_score"] * 0.4 +
         result_df["risk_score"] * 0.6
     )
-    result_df = result_df.sort_values("combined_priority", ascending=False)
+    result_df = result_df.sort_values(
+        ["combined_priority", segment_col], ascending=[False, True], kind="mergesort"
+    ).reset_index(drop=True)
+    result_df["priority_grade"] = assign_fx_grades(result_df["combined_priority"], grade_shares)
+    return result_df
 
-    return result_df.reset_index(drop=True)
+
+def assign_fx_grades(priority, shares: Tuple[float, ...] = (0.2, 0.3, 0.3, 0.2)) -> List[str]:
+    """우선순위 값(클수록 우선)의 등급. shares는 A, B, C, D 비율(합 1).
+
+    순위 비율 (순위 - 1) / n으로 나누고, 동점은 가장 높은 순위를 함께 써서 같은 등급이 된다.
+    """
+    pr = pd.Series(np.asarray(priority, dtype="float64"))
+    n = len(pr)
+    labels = "ABCD"[:len(shares)]
+    bounds = np.cumsum(shares)
+    pos = (pr.rank(ascending=False, method="min").to_numpy() - 1) / max(n, 1)
+    idx = np.minimum(np.searchsorted(bounds, pos, side="right"), len(labels) - 1)
+    return [labels[i] for i in idx]
 
 
 def generate_fx_recommended_actions(
@@ -765,11 +826,11 @@ def generate_fx_recommended_actions(
     is_downtrend = "Downtrend" in regime
     is_high_vol = "HighVol" in volatility or "HighVol" in regime
 
-    digital_share = float(segment_row.get("디지털비중", 0) or 0)
-    fx_total = float(segment_row.get("FX총액", 0) or 0)
+    digital_share = safe_float(segment_row.get("디지털비중"), default=np.nan)
+    fx_total = safe_float(segment_row.get("FX총액"))
     age_group = str(segment_row.get("연령대", ""))
     job_group = str(segment_row.get("직업군", ""))
-    net_inflow = float(segment_row.get("순유입", 0) or 0)
+    net_inflow = safe_float(segment_row.get("순유입"))
 
     # 1. 긴급 리스크 대응
     if risk_score >= 80:
@@ -801,9 +862,9 @@ def generate_fx_recommended_actions(
         actions.append("📈 수출대금 조기 환전/정산 적기 타이밍 안내")
 
         if opp_score > 70:
-            actions.append("� FX 거래 확대 고객 인센티브 프로그램 제안")
+            actions.append("🎁 FX 거래 확대 고객 인센티브 프로그램 제안")
         elif fx_total > 0:
-            actions.append("� 무역금융 상품(포페이팅/팩토링) 안내")
+            actions.append("🚢 무역금융 상품(포페이팅/팩토링) 안내")
 
     # 5. 디지털 채널 유도
     if fx_total > 0 and digital_share < 0.4:
@@ -841,27 +902,6 @@ def generate_fx_recommended_actions(
         unique_actions.append("📋 정기 FX 거래 현황 리뷰 및 니즈 파악 상담")
 
     return unique_actions[:3]
-
-
-def get_fx_priority_grade(opp_score: float, risk_score: float) -> str:
-    """
-    기회/리스크 점수 기반 우선순위 등급
-    
-    Returns:
-        A (최우선), B (우선), C (일반), D (모니터링)
-    """
-    if risk_score >= 70:
-        return "A"  # 리스크 높음 = 최우선 관리
-    elif opp_score >= 70 and risk_score >= 40:
-        return "A"  # 기회 높고 리스크도 있음
-    elif opp_score >= 70:
-        return "B"  # 기회 높음
-    elif risk_score >= 50:
-        return "B"  # 리스크 중간
-    elif opp_score >= 50:
-        return "C"  # 기회 중간
-    else:
-        return "D"  # 모니터링
 
 
 def load_fx_data_from_external(external_dir: str) -> Optional[pd.DataFrame]:
@@ -922,26 +962,67 @@ def load_fx_data_from_external(external_dir: str) -> Optional[pd.DataFrame]:
     return None
 
 
+# 패널의 월별 환율 열 → compute_fx_regime 입력 열
+PANEL_FX_COLS = {
+    "usd_krw_mean": "usdkrw_avg",
+    "usd_krw_std": "usdkrw_std",
+    "usd_krw_min": "usdkrw_min",
+    "usd_krw_max": "usdkrw_max",
+    "usd_krw_eom": "usdkrw_eom",
+}
+
+
+def fx_monthly_from_panel(panel: pd.DataFrame, month_col: str = "month") -> Optional[pd.DataFrame]:
+    """패널에 병합된 월별 환율 열(usd_krw_*)로 월별 FX 표를 만든다. 열이 없으면 None."""
+    if "usd_krw_mean" not in panel.columns:
+        return None
+    cols = [c for c in PANEL_FX_COLS if c in panel.columns]
+    monthly = (
+        panel.groupby(month_col, sort=True)[cols].first().reset_index()
+        .rename(columns={month_col: "month", **PANEL_FX_COLS})
+        .dropna(subset=["usdkrw_avg"])
+        .reset_index(drop=True)
+    )
+    return monthly if not monthly.empty else None
+
+
 def compute_fx_regime_from_external(
     panel: pd.DataFrame,
-    external_dir: str,
+    external_dir: Optional[str] = None,
+    as_of: Optional[pd.Timestamp] = None,
 ) -> Optional[FXRegimeResult]:
     """
-    외부 데이터 디렉토리에서 FX 데이터를 로드하여 레짐 분석 수행
-    
+    FX 레짐 분석. external_dir의 일별 환율 파일을 먼저 쓰고, 없으면 패널의 월별 환율 열을 쓴다.
+
+    환율은 기준월 as_of(기본: 패널 마지막 달)까지로 자른다. 그래서 레짐 표의 마지막 달이 리포트 기준월과 같고,
+    점수(regime_labels.iloc[-1])·05 대시보드·경영 요약 카드가 모두 그 달을 쓴다. 변동성 레짐 분위수도
+    자른 시점까지의 가용 이력으로 정해진다.
+
     Args:
-        panel: 패널 데이터 (사용하지 않지만 호환성을 위해)
-        external_dir: 외부 데이터 디렉토리 경로
-    
+        panel: 패널 데이터 (외부 파일이 없을 때 usd_krw_* 열을 읽음)
+        external_dir: 외부 데이터 디렉토리 경로 (없어도 됨)
+        as_of: 기준월. 없으면 panel["month"].max()
+
     Returns:
-        FXRegimeResult or None
+        FXRegimeResult(source에 출처, as_of에 마지막 달 기록) or None
     """
-    fx_df = load_fx_data_from_external(external_dir)
+    fx_df = load_fx_data_from_external(external_dir) if external_dir else None
+    source = "external"
+    if fx_df is None or fx_df.empty:
+        fx_df = fx_monthly_from_panel(panel)
+        source = "panel"
 
     if fx_df is None or fx_df.empty:
         return None
 
-    return compute_fx_regime(
+    if as_of is None and "month" in panel.columns and len(panel):
+        as_of = pd.to_datetime(panel["month"]).max()
+    if as_of is not None:
+        fx_df = fx_df[pd.to_datetime(fx_df["month"]) <= pd.Timestamp(as_of)]
+        if fx_df.empty:
+            return None
+
+    result = compute_fx_regime(
         fx_df,
         month_col="month",
         fx_level_col="usdkrw_avg",
@@ -949,3 +1030,6 @@ def compute_fx_regime_from_external(
         include_technical=True,
         include_stats=True,
     )
+    result.source = source
+    result.as_of = pd.Timestamp(result.fx_monthly["month"].max())
+    return result

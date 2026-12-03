@@ -4,10 +4,11 @@ from typing import List, Tuple, Optional, Dict
 import numpy as np
 import pandas as pd
 
+from imradar.features.kpi import TRANSFORM_PREFIXES, strip_transform_prefix
 from imradar.models.forecast_lgbm import ForecastModel, predict_with_model
 
 
-# SHAP 기반 피처 기여도 분석
+# LightGBM pred_contrib(Tree SHAP 값) 기반 피처 기여도
 
 def local_feature_contrib(
     fm: ForecastModel,
@@ -48,41 +49,6 @@ def local_feature_contrib(
     out["abs_contribution"] = out["contribution"].abs()
     out = out.sort_values("abs_contribution", ascending=False).reset_index(drop=True)
     return out
-
-
-def compute_shap_values(
-    fm: ForecastModel,
-    df: pd.DataFrame,
-    use_tree_shap: bool = True,
-) -> np.ndarray:
-    """
-    SHAP 값 계산 (LightGBM Tree SHAP 또는 pred_contrib)
-    
-    Args:
-        fm: ForecastModel instance
-        df: Input DataFrame
-        use_tree_shap: True면 SHAP 라이브러리 사용, False면 pred_contrib 사용
-    
-    Returns:
-        SHAP values array (n_samples, n_features)
-    """
-    X = df[fm.feature_cols].copy()
-    for c in fm.categorical_cols:
-        if c in X.columns:
-            X[c] = X[c].astype("category")
-
-    if use_tree_shap:
-        try:
-            import shap
-            explainer = shap.TreeExplainer(fm.model)
-            shap_values = explainer.shap_values(X)
-            return shap_values
-        except ImportError:
-            print("SHAP 라이브러리가 설치되지 않음. pred_contrib 사용.")
-
-    # Fallback to pred_contrib
-    contribs = fm.model.predict(X, pred_contrib=True)
-    return contribs[:, :-1]  # bias 제외
 
 
 def batch_feature_contrib(
@@ -235,19 +201,16 @@ def group_importance_summary(
     return result_df.sort_values("total_importance", ascending=False).reset_index(drop=True)
 
 
-def driver_sentence(contrib_df: pd.DataFrame, max_terms: int = 3) -> str:
+def driver_sentence(contrib_df: pd.DataFrame, max_terms: int = 3, min_share: float = 0.1) -> str:
+    """기여도 표(local_feature_contrib)를 '상승 요인: … / 하락 요인: …' 한 문장으로.
+
+    |기여|가 최대 |기여|의 min_share 미만인 항은 문장에서 뺀다(기여도 표 자체는 그대로).
     """
-    Convert contribution list to a concise Korean driver sentence.
-    
-    Args:
-        contrib_df: Contribution DataFrame
-        max_terms: Maximum number of terms to include
-    
-    Returns:
-        Korean driver explanation sentence
-    """
-    pos = contrib_df[contrib_df["direction"] == "POS"].sort_values("contribution", ascending=False).head(max_terms)
-    neg = contrib_df[contrib_df["direction"] == "NEG"].sort_values("contribution", ascending=True).head(max_terms)
+    c = contrib_df.drop_duplicates("feature")
+    if len(c):
+        c = c[c["contribution"].abs() >= min_share * c["contribution"].abs().max()]
+    pos = c[c["contribution"] > 0].sort_values("contribution", ascending=False).head(max_terms)
+    neg = c[c["contribution"] < 0].sort_values("contribution", ascending=True).head(max_terms)
 
     def _fmt(df: pd.DataFrame) -> str:
         feats = df["feature"].tolist()
@@ -272,41 +235,39 @@ def driver_sentence(contrib_df: pd.DataFrame, max_terms: int = 3) -> str:
 def _format_feature_name(feature: str) -> str:
     """
     피처명을 읽기 쉬운 형태로 변환
-    
+
+    변화 피처(__mom·__yoy·__3m_change)는 차분이다. 로그 변환 KPI에서 나온 것은 '로그 증감'으로 표시한다.
+
     Args:
         feature: 원본 피처명
-    
+
     Returns:
         포맷된 피처명
     """
-    # 접두사 제거
-    name = feature.replace("log1p_", "").replace("__", ":")
+    is_log = feature.startswith(TRANSFORM_PREFIXES)
+    name = strip_transform_prefix(feature).replace("__", ":")
+    change = "로그 증감" if is_log else "증감"
 
     # 특수 변환
     replacements = {
+        ":lag12": "(12개월전)",
         ":lag1": "(1개월전)",
         ":lag2": "(2개월전)",
         ":lag3": "(3개월전)",
         ":lag6": "(6개월전)",
-        ":lag12": "(12개월전)",
         ":roll3_mean": "(3개월평균)",
         ":roll6_mean": "(6개월평균)",
         ":roll3_std": "(3개월변동)",
         ":roll6_std": "(6개월변동)",
-        ":ewm3": "(단기추세)",
-        ":ewm6": "(중기추세)",
-        ":ewm12": "(장기추세)",
-        ":mom": "(MoM)",
-        ":yoy": "(YoY)",
-        ":3m_change": "(3개월변화)",
+        ":mom": f"(전월 대비 {change})",
+        ":yoy": f"(전년 동월 대비 {change})",
+        ":3m_change": f"(3개월 전 대비 {change})",
         ":accel": "(가속도)",
-        ":zscore12": "(이상도)",
-        ":momentum_3_12": "(모멘텀)",
     }
 
     for old, new in replacements.items():
-        name = name.replace(old, new)
-
+        if name.endswith(old):
+            return name[: -len(old)] + new
     return name
 
 
@@ -809,9 +770,9 @@ def get_readable_feature_name(feature: str) -> str:
     if change_type == "lag" and period:
         return f"{readable_base} ({period}개월 전)"
     elif change_type == "mom":
-        return f"{readable_base} (전월비)"
+        return f"{readable_base} (전월 대비 증감)"
     elif change_type == "yoy":
-        return f"{readable_base} (전년비)"
+        return f"{readable_base} (전년 동월 대비 증감)"
     elif change_type == "roll_mean" and period:
         return f"{readable_base} ({period}개월 평균)"
     elif change_type == "roll_std" and period:
